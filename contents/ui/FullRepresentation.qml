@@ -8,7 +8,6 @@ import org.kde.plasma.core as PlasmaCore
 import org.kde.kirigami as Kirigami
 import "./components"
 import "./views"
-import "./plugin"
 
 /**
  * FullRepresentation.qml - GNOME Quick Settings Control Center for KDE Plasma (Plasma 6)
@@ -117,27 +116,32 @@ Rectangle {
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
     Plasmoid.userBackgroundHints: PlasmaCore.Types.NoBackground
 
-    WindowHelper {
-        id: winHelper
-    }
-
     property var _winHelperInstance: null
+    property bool _winHelperAttempted: false
 
     function applyWindowMaskAndBlur() {
-        var helper = null
-        if (typeof winHelper !== "undefined" && winHelper) {
-            helper = winHelper
-        } else if (root._winHelperInstance) {
-            helper = root._winHelperInstance
-        } else {
+        var helper = root._winHelperInstance
+        if (!helper && !root._winHelperAttempted) {
+            root._winHelperAttempted = true
+            var pluginUrl = Qt.resolvedUrl("./plugin").toString()
             try {
-                root._winHelperInstance = Qt.createQmlObject('import GnomeQuickSettingsPlugin; WindowHelper {}', root, "winHelperDynamic")
+                root._winHelperInstance = Qt.createQmlObject(
+                    'import "' + pluginUrl + '"; WindowHelper {}',
+                    root,
+                    "winHelperDynamic"
+                )
                 helper = root._winHelperInstance
             } catch (e1) {
                 try {
-                    root._winHelperInstance = Qt.createQmlObject('import GnomeQuickSettingsPlugin 1.0; WindowHelper {}', root, "winHelperDynamic")
+                    root._winHelperInstance = Qt.createQmlObject(
+                        'import GnomeQuickSettingsPlugin 1.0; WindowHelper {}',
+                        root,
+                        "winHelperDynamic"
+                    )
                     helper = root._winHelperInstance
-                } catch (e2) {}
+                } catch (e2) {
+                    helper = null
+                }
             }
         }
 

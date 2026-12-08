@@ -2,6 +2,13 @@
 
 All notable changes to the **GNOME Quick Settings** applet for KDE Plasma 6 are documented in this file.
 
+## [1.3.1] - 2026-12-08
+
+### Fixed
+- **Cross-Distro Qt Version Compatibility (Fixes GitHub Issue #1)**:
+  - Removed the hard static `import "./plugin"` and static `WindowHelper` instantiation in `FullRepresentation.qml` that caused `"Type FullRepresentation unavailable"` when the prebuilt `libgnomequicksettingsplugin.so` (`Qt 6.12`) was loaded on distributions shipping Qt `6.10`/`6.11` (e.g., Fedora 44/45 with Qt `6.11.2`).
+  - `WindowHelper` is now loaded dynamically with graceful pure-QML fallback (`removePlasmaBackground()`), ensuring the KDE Store `.plasmoid` package loads cleanly across all Plasma 6 / Qt 6 versions without failing to open the popup.
+
 ## [1.3.0] - 2026-12-08
 
 ### Added & Improved

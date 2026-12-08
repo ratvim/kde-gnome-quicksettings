@@ -3,15 +3,23 @@
 [![KDE Plasma](https://img.shields.io/badge/KDE%20Plasma-6.0%2B-blue.svg)](https://kde.org/plasma-desktop/)
 [![Qt](https://img.shields.io/badge/Qt-6-41CD52.svg)](https://www.qt.io/)
 [![Platform](https://img.shields.io/badge/Display%20Server-Wayland%20%7C%20X11-orange.svg)]()
-[![Release](https://img.shields.io/badge/Release-v1.3.0-success.svg)]()
+[![Release](https://img.shields.io/badge/Release-v1.3.1-success.svg)]()
 [![License](https://img.shields.io/badge/License-GPL--3.0-lightgrey.svg)](LICENSE)
 [![Donate](https://img.shields.io/badge/Donate-PayPal-00457C.svg)](https://paypal.me/VimleshRaturi)
 
-A modern, pixel-perfect GNOME 43+ style **Quick Settings Control Center** applet built natively for **KDE Plasma 6**. Featuring glassmorphic 24px curved cards, uniform capsule pill toggles, smooth rounded sliders, expandable sub-drawers, user profile header, resolution & DPI responsive scaling engine, and dedicated C++ compositor effect management for zero background blur bleed.
+A modern, pixel-perfect GNOME 43+ style **Quick Settings Control Center** applet built natively for **KDE Plasma 6**. Featuring glassmorphic 24px curved cards, uniform capsule pill toggles, smooth rounded sliders, expandable sub-drawers, user profile header, resolution & DPI responsive scaling engine, and an optional C++ compositor effect helper with graceful pure-QML fallback.
 
 ---
 
-## 🚀 What's New in v1.3.0
+## 🚀 What's New in v1.3.1
+
+- 🛠️ **Cross-Distro Qt Compatibility Fix (Issue #1)**:
+  - Fixed `"Type FullRepresentation unavailable"` on Fedora 44/45 (`Qt 6.11.2`) and other distributions running Qt `< 6.12`.
+  - The optional `WindowHelper` C++ blur/mask plugin now loads dynamically with a safe pure-QML fallback (`removePlasmaBackground()`), so the KDE Store package works out of the box across Plasma 6 / Qt 6 versions. (Run `./install.sh` from git if you want to compile `libgnomequicksettingsplugin.so` locally for native KWin rounded blur-behind on Qt `< 6.12`.)
+
+---
+
+## 🚀 Highlights from v1.3.0
 
 - ✨ **In-Popup Edit Mode (Drag-and-Drop + Per-Tile Resizing)**:
   - Reorder quick setting toggles directly inside the drawer via drag-and-drop.
