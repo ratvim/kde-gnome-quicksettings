@@ -29,8 +29,26 @@ Rectangle {
     property var backend: mainItem
 
     property bool isDarkTheme: backend ? backend.isDarkTheme : true
+    readonly property color accentColor: (backend && backend.effectiveAccentColor !== undefined) ? backend.effectiveAccentColor : ((Kirigami.Theme.highlightColor !== undefined && Kirigami.Theme.highlightColor.a > 0) ? Kirigami.Theme.highlightColor : "#3584e4")
+    readonly property color accentTextColor: (backend && backend.effectiveAccentTextColor !== undefined) ? backend.effectiveAccentTextColor : ((Kirigami.Theme.highlightedTextColor !== undefined && Kirigami.Theme.highlightedTextColor.a > 0) ? Kirigami.Theme.highlightedTextColor : "#ffffff")
     property string activeView: "main" // "main" | "network" | "bluetooth" | "camera" | "kdeconnect" | "localsend" | "power" | "dnd" | "settings" | "volume" | "brightness"
     property bool volumeExpanded: false
+    property bool isEditMode: false
+    property bool isDraggingTile: false
+    property string draggingKey: ""
+    property real dragStartTileX: 0
+    property real dragStartTileY: 0
+    property real dragStartPointerX: 0
+    property real dragStartPointerY: 0
+    property int dropTargetIndex: -1
+    property bool dropPreviewVisible: false
+    property real dropPreviewX: 0
+    property real dropPreviewY: 0
+    property real dropPreviewW: 0
+    property real dropPreviewH: 0
+    property string dropPreviewShape: "pill"
+    property var cachedPlacements: []
+    property int edgeFlipDir: 0
 
     // =========================================================================
     // RESOLUTION & DPI RESPONSIVE SCALING ENGINE
@@ -427,9 +445,20 @@ Rectangle {
         if (powerOverlay) {
             powerOverlay.visible = false
         }
+        if (typeof localsendActionOverlay !== "undefined" && localsendActionOverlay) {
+            localsendActionOverlay.visible = false
+        }
+        if (typeof kdeconnectActionOverlay !== "undefined" && kdeconnectActionOverlay) {
+            kdeconnectActionOverlay.visible = false
+        }
         if (typeof togglesSwipeView !== "undefined" && togglesSwipeView) {
             togglesSwipeView.currentIndex = 0
         }
+        root.isEditMode = false
+        root.isDraggingTile = false
+        root.draggingKey = ""
+        root.dropTargetIndex = -1
+        root.dropPreviewVisible = false
         root.volumeExpanded = false
         root.activeView = "main"
     }
@@ -452,7 +481,12 @@ Rectangle {
         restartBackgroundFixTimers()
     }
     onActiveViewChanged: {
+        if (activeView !== "main") {
+            root.isEditMode = false
+        }
         if (powerOverlay) powerOverlay.visible = false
+        if (typeof localsendActionOverlay !== "undefined" && localsendActionOverlay) localsendActionOverlay.visible = false
+        if (typeof kdeconnectActionOverlay !== "undefined" && kdeconnectActionOverlay) kdeconnectActionOverlay.visible = false
         syncWindowGeometry()
         removePlasmaBackground()
         restartBackgroundFixTimers()
@@ -563,29 +597,131 @@ Rectangle {
         }
     }
 
-    // Dynamic Height Calculation: Configurable toggle rows per page (min 3, max 8)
+    // Dynamic Height Calculation & Per-Toggle Mixed Full/Half Grid Layout
     readonly property int maxRowsPerPage: (backend && backend.toggleRowsPerPage) ? Math.max(3, Math.min(8, backend.toggleRowsPerPage)) : 4
     readonly property string toggleShape: (backend && backend.toggleShape) ? backend.toggleShape : "pill"
-    readonly property bool isCompactShape: toggleShape !== "pill"
-    readonly property int columnsCount: isCompactShape ? 4 : 2
-    readonly property int tilesPerPage: maxRowsPerPage * columnsCount
-    readonly property int togglePageCount: Math.max(1, Math.ceil(activeTileKeys.length / tilesPerPage))
-    readonly property int visibleRowsOnPage: {
-        var totalTiles = activeTileKeys.length
-        if (totalTiles === 0) return 0
-        if (totalTiles >= tilesPerPage) return maxRowsPerPage
-        return Math.ceil(totalTiles / columnsCount)
+    readonly property string tileShapesJson: (backend && backend.tileShapes) ? backend.tileShapes : "{}"
+
+    function getTileShape(k) {
+        if (backend && typeof backend.getTileShape === "function") {
+            return backend.getTileShape(k)
+        }
+        return (root.toggleShape && root.toggleShape !== "pill") ? "circle" : "pill"
     }
 
-    onMaxRowsPerPageChanged: {
-        updateTogglePages()
+    function getTileSpan(k) {
+        return (getTileShape(k) === "circle") ? 1 : 2
     }
-    onTogglePageCountChanged: {
-        updateTogglePages()
+
+    readonly property int capsuleTileHeight: (backend && backend.tileIconSize) ? Math.max(56, backend.tileIconSize + 36) : Math.round(56 * root.resolutionScale)
+    readonly property real effectiveColumnSpacing: root.tileSpacing
+
+    readonly property int halfUnitWidth: {
+        var availWidth = (typeof togglesSwipeView !== "undefined" && togglesSwipeView && togglesSwipeView.width > 0)
+            ? togglesSwipeView.width
+            : (root.responsiveWidth - (root.contentMargin * 2))
+        var totalGaps = root.tileSpacing * 3
+        return Math.max(44, Math.floor((availWidth - totalGaps - 0.5) / 4))
     }
-    onToggleShapeChanged: {
-        updateTogglePages()
+
+    readonly property int fullUnitWidth: root.halfUnitWidth * 2 + root.tileSpacing
+
+    function tileWidthForKey(k) {
+        return (getTileSpan(k) === 1) ? root.halfUnitWidth : root.fullUnitWidth
     }
+
+    function tileHeight() {
+        return capsuleTileHeight
+    }
+
+    // Compute exact mixed-size 4-unit-per-row placements across pages
+    function computePackedLayout(keys, shapesOverride) {
+        var maxRows = root.maxRowsPerPage
+        var halfW = root.halfUnitWidth
+        var fullW = root.fullUnitWidth
+        var gap = root.tileSpacing
+        var tileH = root.capsuleTileHeight
+
+        var page = 0
+        var row = 0
+        var col = 0
+        var placements = []
+        var pageRows = [0]
+
+        for (var i = 0; i < keys.length; ++i) {
+            var k = keys[i]
+            var shape = (shapesOverride && shapesOverride[k]) ? shapesOverride[k] : root.getTileShape(k)
+            var span = (shape === "circle") ? 1 : 2
+
+            if (col + span > 4) {
+                row++
+                col = 0
+                if (row >= maxRows) {
+                    page++
+                    row = 0
+                    col = 0
+                }
+            }
+
+            while (pageRows.length <= page) pageRows.push(0)
+            if (row + 1 > pageRows[page]) pageRows[page] = row + 1
+
+            var w = (span === 1) ? halfW : fullW
+            placements.push({
+                key: k,
+                activeIndex: i,
+                page: page,
+                row: row,
+                col: col,
+                span: span,
+                shape: shape,
+                x: col * (halfW + gap),
+                y: row * (tileH + gap),
+                width: w,
+                height: tileH
+            })
+
+            col += span
+            if (col >= 4) {
+                row++
+                col = 0
+                if (row >= maxRows && i < keys.length - 1) {
+                    page++
+                    row = 0
+                    col = 0
+                }
+            }
+        }
+
+        var totalPages = Math.max(1, Math.min(4, pageRows.length))
+        var rowsOnFirst = (keys.length === 0) ? 0 : Math.max(1, pageRows[0])
+        return {
+            placements: placements,
+            pageCount: totalPages,
+            pageRows: pageRows,
+            visibleRows: (totalPages > 1) ? maxRows : rowsOnFirst
+        }
+    }
+
+    // Reactive layout summary (depends on activeTileKeys, shapes, maxRowsPerPage, responsiveWidth)
+    readonly property var layoutMetrics: {
+        // Explicit reactive references
+        var _keys = root.activeTileKeys
+        var _shapes = root.tileShapesJson
+        var _legacy = root.toggleShape
+        var _rows = root.maxRowsPerPage
+        var _w = root.responsiveWidth
+        return root.computePackedLayout(_keys, null)
+    }
+
+    readonly property int togglePageCount: layoutMetrics ? layoutMetrics.pageCount : 1
+    readonly property int visibleRowsOnPage: layoutMetrics ? layoutMetrics.visibleRows : 0
+
+    onMaxRowsPerPageChanged: updateTogglePages()
+    onTogglePageCountChanged: updateTogglePages()
+    onToggleShapeChanged: updateTogglePages()
+    onTileShapesJsonChanged: updateTogglePages()
+    onLayoutMetricsChanged: updateTogglePages()
 
     readonly property real mainCalculatedHeight: {
         var tileH = root.tileHeight()
@@ -689,21 +825,297 @@ Rectangle {
         updateTogglePages()
     }
 
-    // Dynamically calculate tile width and height based on shape and responsive panel width
-    function tileWidth() {
-        var cols = columnsCount
-        var availWidth = (typeof togglesSwipeView !== "undefined" && togglesSwipeView && togglesSwipeView.width > 0)
-            ? togglesSwipeView.width
-            : (root.responsiveWidth - (root.contentMargin * 2))
-        var totalGaps = root.tileSpacing * (cols - 1)
-        return Math.max(48, Math.floor((availWidth - totalGaps - 0.5) / cols))
+    // Auto-arrange all toggles AFTER fixedIdx based on their sizes (Full=2, Half=1)
+    function autoArrangeAfterIndex(activeKeysList, fixedIdx, shapesOverride) {
+        if (!activeKeysList || activeKeysList.length <= 1) return activeKeysList ? activeKeysList.slice() : []
+        var p = Math.max(0, Math.min(activeKeysList.length - 1, fixedIdx))
+
+        function spanOf(k) {
+            if (shapesOverride && shapesOverride[k]) {
+                return (shapesOverride[k] === "circle") ? 1 : 2
+            }
+            return root.getTileSpan(k)
+        }
+
+        // 1. Place prefix 0..p as-is and compute remaining slots in the row ending at p
+        var col = 0
+        for (var i = 0; i <= p; ++i) {
+            var s = spanOf(activeKeysList[i])
+            if (col + s > 4) {
+                col = 0
+            }
+            col += s
+            if (col >= 4) {
+                col = 0
+            }
+        }
+        var rem = (col === 0) ? 4 : (4 - col)
+
+        // 2. Pack tail toggles (p+1..end) greedily by size into remaining row slots
+        var result = activeKeysList.slice(0, p + 1)
+        var remaining = activeKeysList.slice(p + 1)
+
+        while (remaining.length > 0) {
+            var chosenIdx = -1
+            for (var j = 0; j < remaining.length; ++j) {
+                if (spanOf(remaining[j]) <= rem) {
+                    chosenIdx = j
+                    break
+                }
+            }
+            if (chosenIdx === -1) {
+                rem = 4
+                chosenIdx = 0
+            }
+            var picked = remaining.splice(chosenIdx, 1)[0]
+            result.push(picked)
+            rem -= spanOf(picked)
+            if (rem <= 0) {
+                rem = 4
+            }
+        }
+        return result
     }
 
-    function tileHeight() {
-        if (root.isCompactShape) {
-            return tileWidth()
+    function mergeWithDisabledKeys(arrangedActiveKeys) {
+        var currentFull = root.orderedTileKeys.slice()
+        var finalOrder = arrangedActiveKeys.slice()
+        for (var i = 0; i < currentFull.length; ++i) {
+            var k = currentFull[i]
+            if (finalOrder.indexOf(k) === -1) {
+                finalOrder.push(k)
+            }
         }
-        return (backend && backend.tileIconSize) ? Math.max(56, backend.tileIconSize + 36) : Math.round(56 * root.resolutionScale)
+        return finalOrder
+    }
+
+    function buildExplicitShapesMap(activeList) {
+        var existing = backend ? backend.getTileShapesMap() : {}
+        var clean = {}
+        for (var i = 0; i < activeList.length; ++i) {
+            clean[activeList[i]] = root.getTileShape(activeList[i])
+        }
+        for (var ek in existing) {
+            if (ek !== "_default" && Object.prototype.hasOwnProperty.call(existing, ek) && clean[ek] === undefined) {
+                clean[ek] = existing[ek]
+            }
+        }
+        return clean
+    }
+
+    function handleTileShapeToggle(key) {
+        if (!backend || !key) return
+        var active = root.activeTileKeys.slice()
+        var newShapes = root.buildExplicitShapesMap(active)
+        newShapes[key] = (newShapes[key] === "circle") ? "pill" : "circle"
+
+        var idx = active.indexOf(key)
+        var arranged = root.autoArrangeAfterIndex(active, idx >= 0 ? idx : 0, newShapes)
+        var fullOrder = root.mergeWithDisabledKeys(arranged)
+        backend.saveTilesLayout(fullOrder, newShapes)
+    }
+
+    function getPageFlow(pageIdx) {
+        if (pageIdx === 0 && typeof page1Flow !== "undefined") return page1Flow
+        if (pageIdx === 1 && typeof page2Flow !== "undefined") return page2Flow
+        if (pageIdx === 2 && typeof page3Flow !== "undefined") return page3Flow
+        if (pageIdx >= 3 && typeof page4Flow !== "undefined") return page4Flow
+        return typeof page1Flow !== "undefined" ? page1Flow : null
+    }
+
+    Timer {
+        id: edgeFlipTimer
+        interval: 450
+        repeat: false
+        onTriggered: {
+            if (!root.isDraggingTile || root.edgeFlipDir === 0 || typeof togglesSwipeView === "undefined" || !togglesSwipeView) return
+            var nextPage = togglesSwipeView.currentIndex + root.edgeFlipDir
+            if (nextPage >= 0 && nextPage < root.togglePageCount) {
+                var t = root.getToggleByKey(root.draggingKey)
+                var oldFlow = t ? t.parent : null
+                togglesSwipeView.currentIndex = nextPage
+                var newFlow = root.getPageFlow(nextPage)
+                if (t && newFlow && oldFlow !== newFlow) {
+                    var scenePt = oldFlow ? oldFlow.mapToItem(null, t.x, t.y) : Qt.point(0, 0)
+                    t.parent = newFlow
+                    var localTilePt = newFlow.mapFromItem(null, scenePt.x, scenePt.y)
+                    t.x = localTilePt.x
+                    t.y = localTilePt.y
+                    t.z = 500
+                    root.dragStartTileX = t.x
+                    root.dragStartTileY = t.y
+                    // Adjust pointer baseline relative to current cursor via delta
+                    root.dragStartPointerX = t.x + (root.dragStartPointerX - (oldFlow ? 0 : 0))
+                    // Actually use last known scene coords cleanly:
+                    if (root._lastDragSceneX >= 0) {
+                        var lp = newFlow.mapFromItem(null, root._lastDragSceneX, root._lastDragSceneY)
+                        root.dragStartPointerX = lp.x
+                        root.dragStartPointerY = lp.y
+                        root.updateDropPreviewForTile(t, root._lastDragSceneX, root._lastDragSceneY)
+                    }
+                }
+            }
+            root.edgeFlipDir = 0
+        }
+    }
+
+    property real _lastDragSceneX: -1
+    property real _lastDragSceneY: -1
+
+    function checkEdgePageFlip(sceneX) {
+        if (!root.isDraggingTile || root.togglePageCount <= 1 || typeof togglesContainer === "undefined" || !togglesContainer) return
+        var pt = togglesContainer.mapFromItem(null, sceneX, 0)
+        var dir = 0
+        if (pt.x < 18 && togglesSwipeView.currentIndex > 0) dir = -1
+        else if (pt.x > togglesContainer.width - 18 && togglesSwipeView.currentIndex < root.togglePageCount - 1) dir = 1
+
+        if (dir !== 0) {
+            if (root.edgeFlipDir !== dir) {
+                root.edgeFlipDir = dir
+                edgeFlipTimer.restart()
+            }
+        } else {
+            root.edgeFlipDir = 0
+            edgeFlipTimer.stop()
+        }
+    }
+
+    function updateDropPreviewForTile(t, sceneX, sceneY) {
+        if (!t || !t.parent || typeof togglesSwipeView === "undefined" || !togglesSwipeView) return
+        var curPage = togglesSwipeView.currentIndex
+        var curFlow = root.getPageFlow(curPage)
+        if (!curFlow) return
+
+        var cx = t.x + t.width / 2
+        var cy = t.y + t.height / 2
+
+        var pagePlacements = []
+        var placements = root.cachedPlacements || []
+        for (var i = 0; i < placements.length; ++i) {
+            if (placements[i].page === curPage) {
+                pagePlacements.push(placements[i])
+            }
+        }
+
+        var chosenActiveIdx = -1
+        if (pagePlacements.length > 0) {
+            // 1. Direct bounding hit check
+            for (var h = 0; h < pagePlacements.length; ++h) {
+                var hp = pagePlacements[h]
+                if (cx >= hp.x && cx <= hp.x + hp.width && cy >= hp.y && cy <= hp.y + hp.height) {
+                    chosenActiveIdx = hp.activeIndex
+                    break
+                }
+            }
+            // 2. Closest center fallback
+            if (chosenActiveIdx === -1) {
+                var bestDist = 1e9
+                for (var d = 0; d < pagePlacements.length; ++d) {
+                    var dp = pagePlacements[d]
+                    var ddx = cx - (dp.x + dp.width / 2)
+                    var ddy = cy - (dp.y + dp.height / 2)
+                    var dist = ddx * ddx + ddy * ddy
+                    if (dist < bestDist) {
+                        bestDist = dist
+                        chosenActiveIdx = dp.activeIndex
+                    }
+                }
+            }
+        } else {
+            // Empty or spilled page -> end of active list
+            chosenActiveIdx = Math.max(0, root.activeTileKeys.length - 1)
+        }
+
+        if (chosenActiveIdx < 0) return
+
+        var active = root.activeTileKeys.slice()
+        var curIdx = active.indexOf(root.draggingKey)
+        if (curIdx === -1) return
+
+        active.splice(curIdx, 1)
+        var insIdx = Math.max(0, Math.min(active.length, chosenActiveIdx))
+        active.splice(insIdx, 0, root.draggingKey)
+
+        var arranged = root.autoArrangeAfterIndex(active, insIdx, null)
+        var previewLayout = root.computePackedLayout(arranged, null)
+
+        root.dropTargetIndex = insIdx
+        for (var p = 0; p < previewLayout.placements.length; ++p) {
+            var pl = previewLayout.placements[p]
+            if (pl.key === root.draggingKey) {
+                var previewFlow = root.getPageFlow(pl.page)
+                if (typeof dropPreviewRect !== "undefined" && dropPreviewRect && previewFlow) {
+                    dropPreviewRect.parent = previewFlow
+                    root.dropPreviewX = pl.x
+                    root.dropPreviewY = pl.y
+                    root.dropPreviewW = pl.width
+                    root.dropPreviewH = pl.height
+                    root.dropPreviewShape = pl.shape
+                    root.dropPreviewVisible = (pl.page === curPage)
+                }
+                break
+            }
+        }
+    }
+
+    function handleTileDragStarted(key, sceneX, sceneY) {
+        var t = getToggleByKey(key)
+        if (!t || !t.parent) return
+        root.isDraggingTile = true
+        root.draggingKey = key
+        root._lastDragSceneX = sceneX
+        root._lastDragSceneY = sceneY
+        t.z = 500
+        root.dragStartTileX = t.x
+        root.dragStartTileY = t.y
+        var localPt = t.parent.mapFromItem(null, sceneX, sceneY)
+        root.dragStartPointerX = localPt.x
+        root.dragStartPointerY = localPt.y
+        root.updateDropPreviewForTile(t, sceneX, sceneY)
+    }
+
+    function handleTileDragMoved(key, sceneX, sceneY) {
+        var t = getToggleByKey(key)
+        if (!t || !t.parent || root.draggingKey !== key) return
+        root._lastDragSceneX = sceneX
+        root._lastDragSceneY = sceneY
+        var localPt = t.parent.mapFromItem(null, sceneX, sceneY)
+        var newX = root.dragStartTileX + (localPt.x - root.dragStartPointerX)
+        var newY = root.dragStartTileY + (localPt.y - root.dragStartPointerY)
+        t.x = Math.max(-16, Math.min(t.parent.width - t.width + 16, newX))
+        t.y = Math.max(-16, Math.min(t.parent.height - t.height + 16, newY))
+        root.updateDropPreviewForTile(t, sceneX, sceneY)
+        root.checkEdgePageFlip(sceneX)
+    }
+
+    function handleTileDragEnded(key, sceneX, sceneY) {
+        edgeFlipTimer.stop()
+        root.edgeFlipDir = 0
+        root._lastDragSceneX = -1
+        root._lastDragSceneY = -1
+        var t = getToggleByKey(key)
+        if (t) t.z = 1
+        root.isDraggingTile = false
+        var targetIdx = root.dropTargetIndex
+        root.dropTargetIndex = -1
+        root.dropPreviewVisible = false
+        root.draggingKey = ""
+
+        if (sceneX >= 0 && targetIdx >= 0 && backend) {
+            var active = root.activeTileKeys.slice()
+            var curIdx = active.indexOf(key)
+            if (curIdx !== -1 && curIdx !== targetIdx) {
+                active.splice(curIdx, 1)
+                var insIdx = Math.max(0, Math.min(active.length, targetIdx))
+                active.splice(insIdx, 0, key)
+                var arranged = root.autoArrangeAfterIndex(active, insIdx, null)
+                var fullOrder = root.mergeWithDisabledKeys(arranged)
+                var cleanShapes = root.buildExplicitShapesMap(arranged)
+                backend.saveTilesLayout(fullOrder, cleanShapes)
+                return
+            }
+        }
+        root.updateTogglePages()
     }
 
     function getToggleByKey(k) {
@@ -728,29 +1140,34 @@ Rectangle {
     readonly property var allToggleKeys: ["wifi", "bluetooth", "location", "mic", "camera", "kdeconnect", "localsend", "dark", "night", "airplane", "dnd", "hotspot", "power"]
 
     function syncSwipePages() {
-        if (typeof togglesSwipeView === "undefined" || !togglesSwipeView || typeof page2Item === "undefined" || typeof page3Item === "undefined" || typeof hiddenPagesContainer === "undefined") return
-        var count = root.togglePageCount // 1, 2, or 3
-        
+        if (typeof togglesSwipeView === "undefined" || !togglesSwipeView || typeof page2Item === "undefined" || typeof page3Item === "undefined" || typeof page4Item === "undefined" || typeof hiddenPagesContainer === "undefined") return
+        var count = root.togglePageCount // 1..4
+
         // Page 2
         var hasPage2 = (togglesSwipeView.count >= 2 && togglesSwipeView.itemAt(1) === page2Item)
         if (count >= 2) {
             if (!hasPage2) togglesSwipeView.addItem(page2Item)
-        } else {
-            if (hasPage2) {
-                var p2 = togglesSwipeView.takeItem(1)
-                if (p2) p2.parent = hiddenPagesContainer
-            }
+        } else if (hasPage2) {
+            var p2 = togglesSwipeView.takeItem(1)
+            if (p2) p2.parent = hiddenPagesContainer
         }
-        
+
         // Page 3
         var hasPage3 = (togglesSwipeView.count >= 3 && togglesSwipeView.itemAt(2) === page3Item)
         if (count >= 3) {
             if (!hasPage3) togglesSwipeView.addItem(page3Item)
-        } else {
-            if (hasPage3) {
-                var p3 = togglesSwipeView.takeItem(2)
-                if (p3) p3.parent = hiddenPagesContainer
-            }
+        } else if (hasPage3) {
+            var p3 = togglesSwipeView.takeItem(2)
+            if (p3) p3.parent = hiddenPagesContainer
+        }
+
+        // Page 4
+        var hasPage4 = (togglesSwipeView.count >= 4 && togglesSwipeView.itemAt(3) === page4Item)
+        if (count >= 4) {
+            if (!hasPage4) togglesSwipeView.addItem(page4Item)
+        } else if (hasPage4) {
+            var p4 = togglesSwipeView.takeItem(3)
+            if (p4) p4.parent = hiddenPagesContainer
         }
     }
 
@@ -758,28 +1175,48 @@ Rectangle {
         if (typeof page1Flow === "undefined" || !page1Flow || typeof hiddenTogglesContainer === "undefined" || !hiddenTogglesContainer) {
             return
         }
+        var layout = root.computePackedLayout(root.activeTileKeys, null)
+        root.cachedPlacements = layout.placements
         syncSwipePages()
-        var keys = root.activeTileKeys
-        // 1. Move all toggles into hidden container to reset ordering
+
+        var placedMap = {}
+        for (var i = 0; i < layout.placements.length; ++i) {
+            var p = layout.placements[i]
+            placedMap[p.key] = p
+        }
+
+        // Hide inactive toggles into hiddenTogglesContainer
         for (var a = 0; a < allToggleKeys.length; ++a) {
-            var item = getToggleByKey(allToggleKeys[a])
-            if (item) {
+            var key = allToggleKeys[a]
+            var item = getToggleByKey(key)
+            if (item && !placedMap[key]) {
                 item.visible = false
-                item.parent = hiddenTogglesContainer
+                if (item.parent !== hiddenTogglesContainer) {
+                    item.parent = hiddenTogglesContainer
+                }
             }
         }
-        // 2. Re-attach active toggles in exact sequence to target flow pages
-        for (var i = 0; i < keys.length; ++i) {
-            var t = getToggleByKey(keys[i])
+
+        // Position active toggles into target pages (only reparent if page changed so animations stay smooth)
+        for (var b = 0; b < layout.placements.length; ++b) {
+            var pl = layout.placements[b]
+            var t = getToggleByKey(pl.key)
             if (t) {
+                var targetParent = getPageFlow(pl.page)
+                if (targetParent && t.parent !== targetParent) {
+                    t.parent = targetParent
+                }
                 t.visible = true
-                var pageIdx = Math.floor(i / root.tilesPerPage)
-                var targetParent = page1Flow
-                if (pageIdx === 1 && typeof page2Flow !== "undefined") targetParent = page2Flow
-                else if (pageIdx >= 2 && typeof page3Flow !== "undefined") targetParent = page3Flow
-                t.parent = targetParent
+                if (!(root.isDraggingTile && root.draggingKey === pl.key)) {
+                    t.x = pl.x
+                    t.y = pl.y
+                    t.width = pl.width
+                    t.height = pl.height
+                    t.z = 1
+                }
             }
         }
+
         if (typeof togglesSwipeView !== "undefined" && togglesSwipeView && togglesSwipeView.currentIndex >= root.togglePageCount) {
             togglesSwipeView.currentIndex = Math.max(0, root.togglePageCount - 1)
         }
@@ -823,6 +1260,7 @@ Rectangle {
             anchors.fill: parent
             anchors.margins: root.contentMargin
             clip: true
+            contentWidth: availableWidth
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
             ScrollBar.vertical.policy: ScrollBar.AsNeeded
 
@@ -841,7 +1279,7 @@ Rectangle {
                         id: userProfileCard
                         implicitHeight: Math.round(36 * root.resolutionScale)
                         implicitWidth: userProfileRow.implicitWidth + Math.round(8 * root.resolutionScale)
-                        Layout.maximumWidth: Math.round(180 * root.resolutionScale)
+                        Layout.maximumWidth: Math.round(165 * root.resolutionScale)
                         radius: implicitHeight / 2
                         color: userProfileMouse.containsMouse ? (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.08)) : "transparent"
 
@@ -898,7 +1336,7 @@ Rectangle {
                                     Image {
                                         id: avatarImg
                                         anchors.fill: parent
-                                        source: (backend && backend.userAvatarPath && backend.userAvatarPath !== "") ? ("file://" + backend.userAvatarPath) : ""
+                                        source: (backend && backend.userAvatarPath && backend.userAvatarPath !== "") ? ("file://" + backend.userAvatarPath) : undefined
                                         fillMode: Image.PreserveAspectCrop
                                         visible: false
                                         cache: false
@@ -1012,6 +1450,45 @@ Rectangle {
                                 }
                             }
                         }
+                    }
+
+                    // Edit Quick Settings Layout Button (next to Battery)
+                    Rectangle {
+                        id: editLayoutBtnRect
+                        width: Math.round(32 * root.resolutionScale)
+                        height: Math.round(32 * root.resolutionScale)
+                        radius: width / 2
+                        color: root.isEditMode
+                               ? root.accentColor
+                               : (editLayoutMouse.containsMouse ? (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.15) : Qt.rgba(0, 0, 0, 0.1)) : "transparent")
+
+                        Behavior on color { ColorAnimation { duration: 150 } }
+
+                        Kirigami.Icon {
+                            anchors.centerIn: parent
+                            width: Math.max(14, Math.round(16 * root.resolutionScale))
+                            height: Math.max(14, Math.round(16 * root.resolutionScale))
+                            source: root.isEditMode ? "emblem-ok-symbolic" : "document-edit-symbolic"
+                            fallback: root.isEditMode ? Qt.resolvedUrl("../icons/emblem-ok-symbolic.svg") : "configure-symbolic"
+                            isMask: true
+                            color: root.isEditMode
+                                   ? root.accentTextColor
+                                   : (root.isDarkTheme ? "#ffffff" : "#1a1a1a")
+                        }
+
+                        MouseArea {
+                            id: editLayoutMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                root.isEditMode = !root.isEditMode
+                            }
+                        }
+
+                        ToolTip.visible: editLayoutMouse.containsMouse
+                        ToolTip.delay: 400
+                        ToolTip.text: root.isEditMode ? i18n("Done editing toggles") : i18n("Edit toggle position & size")
                     }
 
                     // Settings Launcher Button (Opens System Settings)
@@ -1157,8 +1634,8 @@ Rectangle {
                             isMuted: backend ? backend.isMuted : false
                             iconName: (backend && backend.volumeIconName) ? backend.volumeIconName : "audio-volume-high"
                             isDarkTheme: root.isDarkTheme
-                            accentColor: (Kirigami.Theme.highlightColor !== undefined && Kirigami.Theme.highlightColor.a > 0) ? Kirigami.Theme.highlightColor : "#3584e4"
-                            accentTextColor: (Kirigami.Theme.highlightedTextColor !== undefined && Kirigami.Theme.highlightedTextColor.a > 0) ? Kirigami.Theme.highlightedTextColor : "#ffffff"
+                            accentColor: root.accentColor
+                            accentTextColor: root.accentTextColor
                             onValueChangedByUser: function(newValue) { if (backend) backend.setVolume(newValue) }
                             onIconClicked: if (backend) backend.toggleMute()
                         }
@@ -1212,8 +1689,8 @@ Rectangle {
                             isMuted: false
                             iconName: "brightness-high-symbolic"
                             isDarkTheme: root.isDarkTheme
-                            accentColor: (Kirigami.Theme.highlightColor !== undefined && Kirigami.Theme.highlightColor.a > 0) ? Kirigami.Theme.highlightColor : "#3584e4"
-                            accentTextColor: (Kirigami.Theme.highlightedTextColor !== undefined && Kirigami.Theme.highlightedTextColor.a > 0) ? Kirigami.Theme.highlightedTextColor : "#ffffff"
+                            accentColor: root.accentColor
+                            accentTextColor: root.accentTextColor
                             onValueChangedByUser: function(newValue) { if (backend) backend.setBrightness(newValue) }
                             onIconClicked: if (backend) backend.setBrightness(10)
                         }
@@ -1271,21 +1748,21 @@ Rectangle {
                         height: implicitHeight
                         clip: true
                         currentIndex: 0
-                        interactive: root.togglePageCount > 1
+                        interactive: !root.isDraggingTile && root.togglePageCount > 1
+                        onWidthChanged: root.updateTogglePages()
 
                         Item {
                             id: page1Item
                             width: togglesSwipeView.width
                             height: togglesSwipeView.height
-                            Flow {
+                            Item {
                                 id: page1Flow
                                 anchors.fill: parent
-                                spacing: root.tileSpacing
                             }
                         }
                     }
 
-                    // Offscreen holding area for pages 2 & 3 before dynamic addition to SwipeView
+                    // Offscreen holding area for pages 2..4 before dynamic addition to SwipeView
                     Item {
                         id: hiddenPagesContainer
                         visible: false
@@ -1296,10 +1773,9 @@ Rectangle {
                             id: page2Item
                             width: togglesSwipeView.width
                             height: togglesSwipeView.height
-                            Flow {
+                            Item {
                                 id: page2Flow
                                 anchors.fill: parent
-                                spacing: root.tileSpacing
                             }
                         }
 
@@ -1307,16 +1783,45 @@ Rectangle {
                             id: page3Item
                             width: togglesSwipeView.width
                             height: togglesSwipeView.height
-                            Flow {
+                            Item {
                                 id: page3Flow
                                 anchors.fill: parent
-                                spacing: root.tileSpacing
                             }
+                        }
+
+                        Item {
+                            id: page4Item
+                            width: togglesSwipeView.width
+                            height: togglesSwipeView.height
+                            Item {
+                                id: page4Flow
+                                anchors.fill: parent
+                            }
+                        }
+
+                        // Highlighted target drop slot preview during drag in Edit Mode
+                        Rectangle {
+                            id: dropPreviewRect
+                            z: 0
+                            visible: root.isDraggingTile && root.dropPreviewVisible
+                            x: root.dropPreviewX
+                            y: root.dropPreviewY
+                            width: root.dropPreviewW
+                            height: root.dropPreviewH
+                            radius: height / 2
+                            color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.16)
+                            border.color: root.accentColor
+                            border.width: 2
+
+                            Behavior on x { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                            Behavior on y { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                            Behavior on width { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
                         }
                     }
 
                     WheelHandler {
                         target: togglesSwipeView
+                        enabled: !root.isDraggingTile
                         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                         onWheel: function(event) {
                             if (event.angleDelta.y < 0 && togglesSwipeView.currentIndex < root.togglePageCount - 1) {
@@ -1345,7 +1850,7 @@ Rectangle {
                                 implicitHeight: 6
                                 radius: 3
                                 color: isCurrent
-                                       ? ((Kirigami.Theme.highlightColor !== undefined && Kirigami.Theme.highlightColor.a > 0) ? Kirigami.Theme.highlightColor : (root.isDarkTheme ? "#ffffff" : "#1a1a1a"))
+                                       ? root.accentColor
                                        : (root.isDarkTheme ? Qt.rgba(255, 255, 255, 0.35) : Qt.rgba(0, 0, 0, 0.25))
 
                                 Behavior on implicitWidth {
@@ -1376,9 +1881,10 @@ Rectangle {
                     // 1. Wi-Fi
                     PillToggle {
                         id: toggleWifi
-                        width: root.tileWidth()
-                        height: root.tileHeight()
-                        toggleShape: root.toggleShape
+                        tileKey: "wifi"
+                        toggleShape: { var _ = root.tileShapesJson; return root.getTileShape("wifi") }
+                        editMode: root.isEditMode
+                        animatePosition: root.isEditMode
                         visible: backend ? backend.tileShowWifi : true
                         title: "Wi-Fi"
                         subtitle: (backend && backend.wifiConnected) ? (backend.wifiSsid || "Connected") : ((backend && backend.wifiEnabled) ? "Disconnected" : "Off")
@@ -1387,19 +1893,26 @@ Rectangle {
                         checked: backend ? (backend.wifiConnected || backend.wifiEnabled) : false
                         hasMenu: true
                         isDarkTheme: root.isDarkTheme
+                        activeColor: root.accentColor
+                        activeTextColor: root.accentTextColor
                         onToggled: function(newState) { if (backend) backend.toggleWifi(newState) }
                         onMenuClicked: {
                             if (backend) backend.refreshWifi()
                             root.activeView = "network"
                         }
+                        onShapeToggleRequested: function(k) { root.handleTileShapeToggle(k) }
+                        onTileDragStarted: function(k, px, py) { root.handleTileDragStarted(k, px, py) }
+                        onTileDragMoved: function(k, px, py) { root.handleTileDragMoved(k, px, py) }
+                        onTileDragEnded: function(k, px, py) { root.handleTileDragEnded(k, px, py) }
                     }
 
                     // 2. Bluetooth
                     PillToggle {
                         id: toggleBt
-                        width: root.tileWidth()
-                        height: root.tileHeight()
-                        toggleShape: root.toggleShape
+                        tileKey: "bluetooth"
+                        toggleShape: { var _ = root.tileShapesJson; return root.getTileShape("bluetooth") }
+                        editMode: root.isEditMode
+                        animatePosition: root.isEditMode
                         visible: backend ? backend.tileShowBluetooth : true
                         title: "Bluetooth"
                         subtitle: (backend && backend.btConnected) ? ((backend.btDeviceName || "Connected") + (backend.btBattery > 0 ? " • " + backend.btBattery + "%" : "")) : ((backend && backend.btEnabled) ? "On" : "Off")
@@ -1408,19 +1921,26 @@ Rectangle {
                         checked: backend ? backend.btEnabled : false
                         hasMenu: true
                         isDarkTheme: root.isDarkTheme
+                        activeColor: root.accentColor
+                        activeTextColor: root.accentTextColor
                         onToggled: function(newState) { if (backend) backend.toggleBluetooth(newState) }
                         onMenuClicked: {
                             if (backend) backend.refreshBluetoothDevices()
                             root.activeView = "bluetooth"
                         }
+                        onShapeToggleRequested: function(k) { root.handleTileShapeToggle(k) }
+                        onTileDragStarted: function(k, px, py) { root.handleTileDragStarted(k, px, py) }
+                        onTileDragMoved: function(k, px, py) { root.handleTileDragMoved(k, px, py) }
+                        onTileDragEnded: function(k, px, py) { root.handleTileDragEnded(k, px, py) }
                     }
 
                     // 3. Location Services
                     PillToggle {
                         id: toggleLocation
-                        width: root.tileWidth()
-                        height: root.tileHeight()
-                        toggleShape: root.toggleShape
+                        tileKey: "location"
+                        toggleShape: { var _ = root.tileShapesJson; return root.getTileShape("location") }
+                        editMode: root.isEditMode
+                        animatePosition: root.isEditMode
                         visible: backend ? backend.tileShowLocation : true
                         title: "Location"
                         subtitle: {
@@ -1435,19 +1955,26 @@ Rectangle {
                         checked: backend ? backend.locationEnabled : false
                         hasMenu: true
                         isDarkTheme: root.isDarkTheme
+                        activeColor: root.accentColor
+                        activeTextColor: root.accentTextColor
                         onToggled: function() { if (backend) backend.toggleLocation() }
                         onMenuClicked: {
                             if (backend) backend.refreshLocation()
                             root.activeView = "location"
                         }
+                        onShapeToggleRequested: function(k) { root.handleTileShapeToggle(k) }
+                        onTileDragStarted: function(k, px, py) { root.handleTileDragStarted(k, px, py) }
+                        onTileDragMoved: function(k, px, py) { root.handleTileDragMoved(k, px, py) }
+                        onTileDragEnded: function(k, px, py) { root.handleTileDragEnded(k, px, py) }
                     }
 
                     // 4. Microphone Mute / Privacy
                     PillToggle {
                         id: toggleMic
-                        width: root.tileWidth()
-                        height: root.tileHeight()
-                        toggleShape: root.toggleShape
+                        tileKey: "mic"
+                        toggleShape: { var _ = root.tileShapesJson; return root.getTileShape("mic") }
+                        editMode: root.isEditMode
+                        animatePosition: root.isEditMode
                         visible: backend ? backend.tileShowMic : true
                         title: "Microphone"
                         subtitle: {
@@ -1462,19 +1989,26 @@ Rectangle {
                         checked: backend ? !backend.micMuted : true
                         hasMenu: true
                         isDarkTheme: root.isDarkTheme
+                        activeColor: root.accentColor
+                        activeTextColor: root.accentTextColor
                         onToggled: function() { if (backend) backend.toggleMic() }
                         onMenuClicked: {
                             if (backend) backend.refreshMic()
                             root.activeView = "microphone"
                         }
+                        onShapeToggleRequested: function(k) { root.handleTileShapeToggle(k) }
+                        onTileDragStarted: function(k, px, py) { root.handleTileDragStarted(k, px, py) }
+                        onTileDragMoved: function(k, px, py) { root.handleTileDragMoved(k, px, py) }
+                        onTileDragEnded: function(k, px, py) { root.handleTileDragEnded(k, px, py) }
                     }
 
                     // 5. Camera Privacy
                     PillToggle {
                         id: toggleCamera
-                        width: root.tileWidth()
-                        height: root.tileHeight()
-                        toggleShape: root.toggleShape
+                        tileKey: "camera"
+                        toggleShape: { var _ = root.tileShapesJson; return root.getTileShape("camera") }
+                        editMode: root.isEditMode
+                        animatePosition: root.isEditMode
                         visible: backend ? backend.tileShowCamera : true
                         title: "Camera"
                         subtitle: {
@@ -1489,19 +2023,26 @@ Rectangle {
                         checked: backend ? !backend.cameraBlocked : true
                         hasMenu: true
                         isDarkTheme: root.isDarkTheme
+                        activeColor: root.accentColor
+                        activeTextColor: root.accentTextColor
                         onToggled: function() { if (backend) backend.toggleCamera() }
                         onMenuClicked: {
                             if (backend) backend.refreshCamera()
                             root.activeView = "camera"
                         }
+                        onShapeToggleRequested: function(k) { root.handleTileShapeToggle(k) }
+                        onTileDragStarted: function(k, px, py) { root.handleTileDragStarted(k, px, py) }
+                        onTileDragMoved: function(k, px, py) { root.handleTileDragMoved(k, px, py) }
+                        onTileDragEnded: function(k, px, py) { root.handleTileDragEnded(k, px, py) }
                     }
 
                     // 6. KDE Connect
                     PillToggle {
                         id: toggleKde
-                        width: root.tileWidth()
-                        height: root.tileHeight()
-                        toggleShape: root.toggleShape
+                        tileKey: "kdeconnect"
+                        toggleShape: { var _ = root.tileShapesJson; return root.getTileShape("kdeconnect") }
+                        editMode: root.isEditMode
+                        animatePosition: root.isEditMode
                         visible: (backend ? backend.tileShowKdeConnect : true) && Boolean(backend && backend.hasKdeConnect)
                         title: i18n("KDE Connect")
                         subtitle: (backend && backend.kdeConnectConnected) ? (backend.kdeConnectName || i18n("Connected")) : ((backend && backend.kdeConnectDevices && backend.kdeConnectDevices.length > 0) ? (backend.kdeConnectDevices.length + " Device(s)") : i18n("Disconnected"))
@@ -1510,48 +2051,79 @@ Rectangle {
                         checked: backend ? backend.kdeConnectConnected : false
                         hasMenu: true
                         isDarkTheme: root.isDarkTheme
-                        onToggled: function() { if (backend) backend.openKdeConnect() }
+                        activeColor: root.accentColor
+                        activeTextColor: root.accentTextColor
+                        onToggled: function() {
+                            if (backend) {
+                                if (!backend.sendKdeConnectFileDirect()) {
+                                    backend.refreshKdeConnect()
+                                    root.activeView = "kdeconnect"
+                                }
+                            }
+                        }
                         onMenuClicked: {
                             if (backend) backend.refreshKdeConnect()
                             root.activeView = "kdeconnect"
                         }
+                        onShapeToggleRequested: function(k) { root.handleTileShapeToggle(k) }
+                        onTileDragStarted: function(k, px, py) { root.handleTileDragStarted(k, px, py) }
+                        onTileDragMoved: function(k, px, py) { root.handleTileDragMoved(k, px, py) }
+                        onTileDragEnded: function(k, px, py) { root.handleTileDragEnded(k, px, py) }
                     }
 
                     // 6b. Send Local (LocalSend)
                     PillToggle {
                         id: toggleLocalSend
-                        width: root.tileWidth()
-                        height: root.tileHeight()
-                        toggleShape: root.toggleShape
+                        tileKey: "localsend"
+                        toggleShape: { var _ = root.tileShapesJson; return root.getTileShape("localsend") }
+                        editMode: root.isEditMode
+                        animatePosition: root.isEditMode
                         visible: (backend ? backend.tileShowSendLocal : true) && Boolean(backend && backend.localsendInstalled)
                         title: i18n("Send Local")
                         subtitle: {
+                            if (backend && backend.localsendIsSending) {
+                                return i18n("Sending…")
+                            }
                             if (backend && backend.localsendRunning) {
                                 if (backend.localsendDevices && backend.localsendDevices.length > 0) {
                                     return backend.localsendDevices.length + " " + i18n("Device(s)")
                                 }
-                                return i18n("Running")
+                                return i18n("Receiving")
                             }
-                            return i18n("Ready")
+                            return i18n("Receiving")
                         }
                         iconName: "org.localsend.localsend_app"
                         iconFallback: Qt.resolvedUrl("../icons/document-send-symbolic.svg")
                         checked: Boolean(backend && backend.localsendRunning)
                         hasMenu: true
                         isDarkTheme: root.isDarkTheme
-                        onToggled: function() { if (backend) backend.openLocalSend() }
+                        activeColor: root.accentColor
+                        activeTextColor: root.accentTextColor
+                        onToggled: function() {
+                            if (backend) {
+                                if (!backend.sendLocalSendDirect()) {
+                                    backend.refreshLocalSend()
+                                    root.activeView = "localsend"
+                                }
+                            }
+                        }
                         onMenuClicked: {
                             if (backend) backend.refreshLocalSend()
                             root.activeView = "localsend"
                         }
+                        onShapeToggleRequested: function(k) { root.handleTileShapeToggle(k) }
+                        onTileDragStarted: function(k, px, py) { root.handleTileDragStarted(k, px, py) }
+                        onTileDragMoved: function(k, px, py) { root.handleTileDragMoved(k, px, py) }
+                        onTileDragEnded: function(k, px, py) { root.handleTileDragEnded(k, px, py) }
                     }
 
                     // 7. Dark Style / Light Theme
                     PillToggle {
                         id: toggleDark
-                        width: root.tileWidth()
-                        height: root.tileHeight()
-                        toggleShape: root.toggleShape
+                        tileKey: "dark"
+                        toggleShape: { var _ = root.tileShapesJson; return root.getTileShape("dark") }
+                        editMode: root.isEditMode
+                        animatePosition: root.isEditMode
                         visible: backend ? backend.tileShowDarkTheme : true
                         title: "Dark Style"
                         subtitle: root.isDarkTheme ? "Dark Mode" : "Light Mode"
@@ -1560,15 +2132,22 @@ Rectangle {
                         checked: root.isDarkTheme
                         hasMenu: false
                         isDarkTheme: root.isDarkTheme
+                        activeColor: root.accentColor
+                        activeTextColor: root.accentTextColor
                         onToggled: function(newState) { if (backend) backend.toggleDarkMode(newState) }
+                        onShapeToggleRequested: function(k) { root.handleTileShapeToggle(k) }
+                        onTileDragStarted: function(k, px, py) { root.handleTileDragStarted(k, px, py) }
+                        onTileDragMoved: function(k, px, py) { root.handleTileDragMoved(k, px, py) }
+                        onTileDragEnded: function(k, px, py) { root.handleTileDragEnded(k, px, py) }
                     }
 
                     // 8. Night Light (Color Temp)
                     PillToggle {
                         id: toggleNight
-                        width: root.tileWidth()
-                        height: root.tileHeight()
-                        toggleShape: root.toggleShape
+                        tileKey: "night"
+                        toggleShape: { var _ = root.tileShapesJson; return root.getTileShape("night") }
+                        editMode: root.isEditMode
+                        animatePosition: root.isEditMode
                         visible: backend ? backend.tileShowNightLight : true
                         title: "Night Light"
                         subtitle: (backend && backend.nightLightEnabled) ? ((backend.nightLightTemp || 4500) + " K") : i18n("Off")
@@ -1577,15 +2156,22 @@ Rectangle {
                         checked: Boolean(backend && backend.nightLightEnabled)
                         hasMenu: false
                         isDarkTheme: root.isDarkTheme
+                        activeColor: root.accentColor
+                        activeTextColor: root.accentTextColor
                         onToggled: function(newState) { if (backend) backend.toggleNightLight(newState) }
+                        onShapeToggleRequested: function(k) { root.handleTileShapeToggle(k) }
+                        onTileDragStarted: function(k, px, py) { root.handleTileDragStarted(k, px, py) }
+                        onTileDragMoved: function(k, px, py) { root.handleTileDragMoved(k, px, py) }
+                        onTileDragEnded: function(k, px, py) { root.handleTileDragEnded(k, px, py) }
                     }
 
                     // 9. Airplane Mode
                     PillToggle {
                         id: toggleAir
-                        width: root.tileWidth()
-                        height: root.tileHeight()
-                        toggleShape: root.toggleShape
+                        tileKey: "airplane"
+                        toggleShape: { var _ = root.tileShapesJson; return root.getTileShape("airplane") }
+                        editMode: root.isEditMode
+                        animatePosition: root.isEditMode
                         visible: backend ? backend.tileShowAirplane : true
                         title: "Airplane Mode"
                         subtitle: (backend && backend.airplaneMode) ? "Enabled" : "Off"
@@ -1594,15 +2180,22 @@ Rectangle {
                         checked: backend ? backend.airplaneMode : false
                         hasMenu: false
                         isDarkTheme: root.isDarkTheme
+                        activeColor: root.accentColor
+                        activeTextColor: root.accentTextColor
                         onToggled: function(newState) { if (backend) backend.toggleAirplaneMode(newState) }
+                        onShapeToggleRequested: function(k) { root.handleTileShapeToggle(k) }
+                        onTileDragStarted: function(k, px, py) { root.handleTileDragStarted(k, px, py) }
+                        onTileDragMoved: function(k, px, py) { root.handleTileDragMoved(k, px, py) }
+                        onTileDragEnded: function(k, px, py) { root.handleTileDragEnded(k, px, py) }
                     }
 
                     // 10. Do Not Disturb (DND)
                     PillToggle {
                         id: toggleDnd
-                        width: root.tileWidth()
-                        height: root.tileHeight()
-                        toggleShape: root.toggleShape
+                        tileKey: "dnd"
+                        toggleShape: { var _ = root.tileShapesJson; return root.getTileShape("dnd") }
+                        editMode: root.isEditMode
+                        animatePosition: root.isEditMode
                         visible: backend ? backend.tileShowDnd : true
                         title: "Do Not Disturb"
                         subtitle: {
@@ -1614,18 +2207,25 @@ Rectangle {
                         checked: backend ? backend.dndEnabled : false
                         hasMenu: true
                         isDarkTheme: root.isDarkTheme
+                        activeColor: root.accentColor
+                        activeTextColor: root.accentTextColor
                         onToggled: function(newState) { if (backend) backend.toggleDnd(newState) }
                         onMenuClicked: {
                             root.activeView = "dnd"
                         }
+                        onShapeToggleRequested: function(k) { root.handleTileShapeToggle(k) }
+                        onTileDragStarted: function(k, px, py) { root.handleTileDragStarted(k, px, py) }
+                        onTileDragMoved: function(k, px, py) { root.handleTileDragMoved(k, px, py) }
+                        onTileDragEnded: function(k, px, py) { root.handleTileDragEnded(k, px, py) }
                     }
 
                     // 11. Hotspot
                     PillToggle {
                         id: toggleHotspot
-                        width: root.tileWidth()
-                        height: root.tileHeight()
-                        toggleShape: root.toggleShape
+                        tileKey: "hotspot"
+                        toggleShape: { var _ = root.tileShapesJson; return root.getTileShape("hotspot") }
+                        editMode: root.isEditMode
+                        animatePosition: root.isEditMode
                         visible: backend ? backend.tileShowHotspot : true
                         title: "Hotspot"
                         subtitle: (backend && backend.hotspotEnabled) ? (backend.hotspotSsid || "Active") : "Off"
@@ -1634,19 +2234,26 @@ Rectangle {
                         checked: backend ? backend.hotspotEnabled : false
                         hasMenu: true
                         isDarkTheme: root.isDarkTheme
+                        activeColor: root.accentColor
+                        activeTextColor: root.accentTextColor
                         onToggled: function() { if (backend) backend.toggleHotspot(!backend.hotspotEnabled) }
                         onMenuClicked: {
                             if (backend) backend.refreshHotspot()
                             root.activeView = "hotspot"
                         }
+                        onShapeToggleRequested: function(k) { root.handleTileShapeToggle(k) }
+                        onTileDragStarted: function(k, px, py) { root.handleTileDragStarted(k, px, py) }
+                        onTileDragMoved: function(k, px, py) { root.handleTileDragMoved(k, px, py) }
+                        onTileDragEnded: function(k, px, py) { root.handleTileDragEnded(k, px, py) }
                     }
 
                     // 12. Power Mode (Performance, Balanced, Optimise)
                     PillToggle {
                         id: togglePower
-                        width: root.tileWidth()
-                        height: root.tileHeight()
-                        toggleShape: root.toggleShape
+                        tileKey: "power"
+                        toggleShape: { var _ = root.tileShapesJson; return root.getTileShape("power") }
+                        editMode: root.isEditMode
+                        animatePosition: root.isEditMode
                         visible: backend ? backend.tileShowPowerSaver : true
                         title: "Power"
                         subtitle: {
@@ -1660,18 +2267,18 @@ Rectangle {
                         checked: backend ? (backend.powerProfile !== "balanced") : false
                         hasMenu: true
                         isDarkTheme: root.isDarkTheme
+                        activeColor: root.accentColor
+                        activeTextColor: root.accentTextColor
                         onToggled: function() {
-                            if (backend) {
-                                if (backend.powerProfile === "balanced") {
-                                    backend.setPowerProfile("power-saver")
-                                } else {
-                                    backend.setPowerProfile("balanced")
-                                }
-                            }
+                            if (backend) backend.togglePowerProfile()
                         }
                         onMenuClicked: {
                             root.activeView = "power"
                         }
+                        onShapeToggleRequested: function(k) { root.handleTileShapeToggle(k) }
+                        onTileDragStarted: function(k, px, py) { root.handleTileDragStarted(k, px, py) }
+                        onTileDragMoved: function(k, px, py) { root.handleTileDragMoved(k, px, py) }
+                        onTileDragEnded: function(k, px, py) { root.handleTileDragEnded(k, px, py) }
                     }
                 }
 
@@ -1824,13 +2431,788 @@ Rectangle {
         }
     }
 
-    // Transparent dismiss area — clicking anywhere outside the overlay hides it
+    // LocalSend / Send Local Quick Action Menu Overlay
+    Rectangle {
+        id: localsendActionOverlay
+        z: 99
+        visible: false
+        property real targetX: 0
+        property real targetY: 0
+        x: targetX
+        y: targetY
+        width: Math.max(Math.round(240 * root.resolutionScale), Math.min(Math.round(280 * root.resolutionScale), root.width - (root.contentMargin * 2)))
+        height: localsendActionCol.implicitHeight + Math.round(16 * root.resolutionScale)
+        radius: Math.round(14 * root.resolutionScale)
+
+        color: root.isDarkTheme
+               ? (backend && backend.effectiveBackgroundOpacity < 0.95 ? Qt.rgba(42/255, 42/255, 50/255, 0.95) : "#2a2a32")
+               : (backend && backend.effectiveBackgroundOpacity < 0.95 ? Qt.rgba(1, 1, 1, 0.95) : "#ffffff")
+        border.color: root.isDarkTheme ? Qt.rgba(255, 255, 255, 0.15) : Qt.rgba(0, 0, 0, 0.12)
+        border.width: 1
+
+        layer.enabled: true
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: { /* consume to prevent dismiss */ }
+        }
+
+        ColumnLayout {
+            id: localsendActionCol
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.margins: Math.round(8 * root.resolutionScale)
+            spacing: Math.round(3 * root.resolutionScale)
+
+            // Header: Title & status dot
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: Math.round(6 * root.resolutionScale)
+                Layout.rightMargin: Math.round(6 * root.resolutionScale)
+                Layout.topMargin: Math.round(2 * root.resolutionScale)
+                spacing: 6
+
+                Text {
+                    text: i18n("Send Local")
+                    font.pixelSize: Math.max(11, Math.round(12 * root.resolutionScale))
+                    font.weight: Font.Bold
+                    color: root.accentColor
+                    Layout.fillWidth: true
+                }
+
+                Rectangle {
+                    width: 7
+                    height: 7
+                    radius: 3.5
+                    color: (backend && backend.localsendIsSending) ? "#e67e22" : ((backend && backend.localsendRunning) ? "#2ecc71" : "#9aa0a6")
+                }
+
+                Text {
+                    text: (backend && backend.localsendIsSending) ? i18n("Sending…") : i18n("Receiving")
+                    font.pixelSize: Math.max(10, Math.round(11 * root.resolutionScale))
+                    color: root.isDarkTheme ? "#9aa0a6" : "#606770"
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                height: 1
+                color: root.isDarkTheme ? Qt.rgba(255, 255, 255, 0.08) : Qt.rgba(0, 0, 0, 0.08)
+                Layout.leftMargin: 4
+                Layout.rightMargin: 4
+            }
+
+            // Section: Devices that can receive data
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: Math.round(6 * root.resolutionScale)
+                Layout.rightMargin: Math.round(6 * root.resolutionScale)
+                spacing: 4
+
+                Text {
+                    text: i18n("Devices to Receive Data")
+                    font.pixelSize: Math.max(10, Math.round(11 * root.resolutionScale))
+                    font.weight: Font.DemiBold
+                    color: root.accentColor
+                    Layout.fillWidth: true
+                }
+
+                Text {
+                    visible: Boolean(backend && backend.localsendDevices && backend.localsendDevices.length > 0)
+                    text: backend.localsendDevices.length + " " + i18n("online")
+                    font.pixelSize: Math.max(9, Math.round(10 * root.resolutionScale))
+                    color: root.isDarkTheme ? "#9aa0a6" : "#606770"
+                }
+            }
+
+            // List of Online Devices with direct Send button
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 4
+                visible: Boolean(backend && backend.localsendDevices && backend.localsendDevices.length > 0)
+
+                Repeater {
+                    model: (backend && backend.localsendDevices) ? backend.localsendDevices : []
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: Math.round(42 * root.resolutionScale)
+                        radius: Math.round(8 * root.resolutionScale)
+                        color: devRowMouse.containsMouse ? (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.08)) : (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.03))
+                        border.color: root.isDarkTheme ? Qt.rgba(255, 255, 255, 0.06) : Qt.rgba(0, 0, 0, 0.06)
+                        border.width: 1
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: Math.round(8 * root.resolutionScale)
+                            anchors.rightMargin: Math.round(6 * root.resolutionScale)
+                            spacing: Math.round(8 * root.resolutionScale)
+
+                            Kirigami.Icon {
+                                implicitWidth: Math.max(16, Math.round(18 * root.resolutionScale))
+                                implicitHeight: implicitWidth
+                                source: {
+                                    var t = (modelData.type || modelData.deviceType || "").toLowerCase()
+                                    if (t === "tablet") return "tablet-symbolic"
+                                    if (t === "laptop" || t === "desktop" || t === "computer") return "computer-symbolic"
+                                    return "phone-symbolic"
+                                }
+                                fallback: Qt.resolvedUrl("../icons/phone-symbolic.svg")
+                                isMask: true
+                                color: root.isDarkTheme ? "#ffffff" : "#1a1a1a"
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 1
+
+                                Text {
+                                    text: modelData.name || modelData.alias || modelData.ip
+                                    font.pixelSize: Math.max(11, Math.round(12 * root.resolutionScale))
+                                    font.weight: Font.DemiBold
+                                    color: root.isDarkTheme ? "#ffffff" : "#1a1a1a"
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+
+                                Text {
+                                    text: modelData.ip + (modelData.deviceModel ? (" • " + modelData.deviceModel) : "")
+                                    font.pixelSize: Math.max(9, Math.round(10 * root.resolutionScale))
+                                    color: root.isDarkTheme ? "#9aa0a6" : "#606770"
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                            }
+
+                            // Send Button for this device
+                            Rectangle {
+                                implicitWidth: Math.round(72 * root.resolutionScale)
+                                implicitHeight: Math.round(24 * root.resolutionScale)
+                                radius: height / 2
+                                color: sendBtnMouse.containsMouse ? Qt.darker(root.accentColor, 1.15) : root.accentColor
+
+                                RowLayout {
+                                    anchors.centerIn: parent
+                                    spacing: 3
+
+                                    Kirigami.Icon {
+                                        implicitWidth: 10
+                                        implicitHeight: 10
+                                        source: "document-send-symbolic"
+                                        fallback: Qt.resolvedUrl("../icons/document-send-symbolic.svg")
+                                        isMask: true
+                                        color: root.accentTextColor
+                                    }
+
+                                    Text {
+                                        text: i18n("Send File")
+                                        font.pixelSize: 10
+                                        font.weight: Font.Bold
+                                        color: root.accentTextColor
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: sendBtnMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        localsendActionOverlay.visible = false
+                                        if (backend) backend.sendDirectToPeer(modelData.ip || "", modelData.port || 53317, modelData.name || "")
+                                    }
+                                }
+                            }
+                        }
+
+                        MouseArea {
+                            id: devRowMouse
+                            anchors.fill: parent
+                            anchors.rightMargin: Math.round(62 * root.resolutionScale)
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                localsendActionOverlay.visible = false
+                                if (backend) backend.sendDirectToPeer(modelData.ip || "", modelData.port || 53317, modelData.name || "")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Empty State: Scanning for devices
+            Rectangle {
+                visible: (!backend || !backend.localsendDevices || backend.localsendDevices.length === 0)
+                Layout.fillWidth: true
+                implicitHeight: Math.round(44 * root.resolutionScale)
+                radius: Math.round(8 * root.resolutionScale)
+                color: root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.03)
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: Math.round(8 * root.resolutionScale)
+                    anchors.rightMargin: Math.round(8 * root.resolutionScale)
+                    spacing: 8
+
+                    Kirigami.Icon {
+                        implicitWidth: 14
+                        implicitHeight: 14
+                        source: "view-refresh-symbolic"
+                        isMask: true
+                        color: root.accentColor
+                    }
+
+                    Text {
+                        text: i18n("Scanning for nearby devices…")
+                        font.pixelSize: Math.max(10, Math.round(11 * root.resolutionScale))
+                        color: root.isDarkTheme ? "#9aa0a6" : "#606770"
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                    }
+
+                    Text {
+                        text: i18n("Enter IP…")
+                        font.pixelSize: Math.max(10, Math.round(11 * root.resolutionScale))
+                        font.weight: Font.Bold
+                        color: root.accentColor
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                localsendActionOverlay.visible = false
+                                root.activeView = "localsend"
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                height: 1
+                color: root.isDarkTheme ? Qt.rgba(255, 255, 255, 0.08) : Qt.rgba(0, 0, 0, 0.08)
+                Layout.leftMargin: 4
+                Layout.rightMargin: 4
+            }
+
+            // Receive Mode Status Row (Always on when idle)
+            Rectangle {
+                id: receiveOptItem
+                Layout.fillWidth: true
+                implicitHeight: Math.round(38 * root.resolutionScale)
+                radius: Math.round(8 * root.resolutionScale)
+                color: "transparent"
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: Math.round(8 * root.resolutionScale)
+                    anchors.rightMargin: Math.round(8 * root.resolutionScale)
+                    spacing: Math.round(8 * root.resolutionScale)
+
+                    Rectangle {
+                        implicitWidth: Math.round(24 * root.resolutionScale)
+                        implicitHeight: Math.round(24 * root.resolutionScale)
+                        radius: width / 2
+                        color: (backend && backend.localsendRunning)
+                               ? Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.25)
+                               : (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.1) : Qt.rgba(0, 0, 0, 0.06))
+
+                        Kirigami.Icon {
+                            anchors.centerIn: parent
+                            implicitWidth: Math.max(12, Math.round(13 * root.resolutionScale))
+                            implicitHeight: implicitWidth
+                            source: "document-save-symbolic"
+                            fallback: Qt.resolvedUrl("../icons/document-save-symbolic.svg")
+                            isMask: true
+                            color: (backend && backend.localsendRunning) ? root.accentColor : (root.isDarkTheme ? "#e0e0e0" : "#1a1a1a")
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 0
+
+                        Text {
+                            text: i18n("Receive Mode")
+                            font.pixelSize: Math.max(11, Math.round(12 * root.resolutionScale))
+                            font.weight: Font.DemiBold
+                            color: root.isDarkTheme ? "#e0e0e0" : "#1a1a1a"
+                            Layout.fillWidth: true
+                        }
+
+                        Text {
+                            text: i18n("Always active when not sending")
+                            font.pixelSize: Math.max(9, Math.round(10 * root.resolutionScale))
+                            color: (backend && backend.localsendRunning) ? "#2ecc71" : (root.isDarkTheme ? "#9aa0a6" : "#606770")
+                            Layout.fillWidth: true
+                        }
+                    }
+
+                    // Status Indicator
+                    Rectangle {
+                        implicitWidth: Math.round(48 * root.resolutionScale)
+                        implicitHeight: Math.round(20 * root.resolutionScale)
+                        radius: height / 2
+                        color: (backend && backend.localsendRunning) ? Qt.rgba(46/255, 204/255, 113/255, 0.2) : (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.1) : Qt.rgba(0, 0, 0, 0.08))
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: (backend && backend.localsendRunning) ? i18n("Active") : i18n("Idle")
+                            font.pixelSize: Math.max(9, Math.round(10 * root.resolutionScale))
+                            font.weight: Font.Bold
+                            color: (backend && backend.localsendRunning) ? "#2ecc71" : (root.isDarkTheme ? "#9aa0a6" : "#606770")
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                height: 1
+                color: root.isDarkTheme ? Qt.rgba(255, 255, 255, 0.08) : Qt.rgba(0, 0, 0, 0.08)
+                Layout.leftMargin: 4
+                Layout.rightMargin: 4
+            }
+
+            // Option 3: Details & Devices (Opens subview)
+            Rectangle {
+                id: moreOptItem
+                Layout.fillWidth: true
+                implicitHeight: Math.round(34 * root.resolutionScale)
+                radius: Math.round(8 * root.resolutionScale)
+                color: moreOptMouse.containsMouse
+                       ? (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.07))
+                       : "transparent"
+
+                Behavior on color { ColorAnimation { duration: 100 } }
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: Math.round(8 * root.resolutionScale)
+                    anchors.rightMargin: Math.round(8 * root.resolutionScale)
+                    spacing: Math.round(8 * root.resolutionScale)
+
+                    Kirigami.Icon {
+                        implicitWidth: Math.max(13, Math.round(14 * root.resolutionScale))
+                        implicitHeight: implicitWidth
+                        source: "view-list-details-symbolic"
+                        isMask: true
+                        color: root.isDarkTheme ? "#9aa0a6" : "#606770"
+                    }
+
+                    Text {
+                        text: i18n("Devices & Details…")
+                        font.pixelSize: Math.max(11, Math.round(12 * root.resolutionScale))
+                        color: root.isDarkTheme ? "#e0e0e0" : "#1a1a1a"
+                        Layout.fillWidth: true
+                    }
+
+                    Kirigami.Icon {
+                        implicitWidth: 12
+                        implicitHeight: 12
+                        source: "go-next-symbolic"
+                        isMask: true
+                        color: root.isDarkTheme ? "#9aa0a6" : "#606770"
+                    }
+                }
+
+                MouseArea {
+                    id: moreOptMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        localsendActionOverlay.visible = false
+                        if (backend) backend.refreshLocalSend()
+                        root.activeView = "localsend"
+                    }
+                }
+            }
+        }
+    }
+
+    // KDE Connect Quick Action Menu Overlay
+    Rectangle {
+        id: kdeconnectActionOverlay
+        z: 99
+        visible: false
+        property real targetX: 0
+        property real targetY: 0
+        x: targetX
+        y: targetY
+        width: Math.max(Math.round(240 * root.resolutionScale), Math.min(Math.round(280 * root.resolutionScale), root.width - (root.contentMargin * 2)))
+        height: kdeconnectActionCol.implicitHeight + Math.round(16 * root.resolutionScale)
+        radius: Math.round(14 * root.resolutionScale)
+
+        color: root.isDarkTheme
+               ? (backend && backend.effectiveBackgroundOpacity < 0.95 ? Qt.rgba(42/255, 42/255, 50/255, 0.95) : "#2a2a32")
+               : (backend && backend.effectiveBackgroundOpacity < 0.95 ? Qt.rgba(1, 1, 1, 0.95) : "#ffffff")
+        border.color: root.isDarkTheme ? Qt.rgba(255, 255, 255, 0.15) : Qt.rgba(0, 0, 0, 0.12)
+        border.width: 1
+
+        layer.enabled: true
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: { /* consume to prevent dismiss */ }
+        }
+
+        ColumnLayout {
+            id: kdeconnectActionCol
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.margins: Math.round(8 * root.resolutionScale)
+            spacing: Math.round(3 * root.resolutionScale)
+
+            // Header: Title & status dot
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: Math.round(6 * root.resolutionScale)
+                Layout.rightMargin: Math.round(6 * root.resolutionScale)
+                Layout.topMargin: Math.round(2 * root.resolutionScale)
+                spacing: 6
+
+                Text {
+                    text: i18n("KDE Connect")
+                    font.pixelSize: Math.max(11, Math.round(12 * root.resolutionScale))
+                    font.weight: Font.Bold
+                    color: root.accentColor
+                    Layout.fillWidth: true
+                }
+
+                Rectangle {
+                    width: 7
+                    height: 7
+                    radius: 3.5
+                    color: (backend && backend.kdeConnectConnected) ? "#2ecc71" : "#9aa0a6"
+                }
+
+                Text {
+                    text: (backend && backend.kdeConnectConnected) ? i18n("Connected") : i18n("Disconnected")
+                    font.pixelSize: Math.max(10, Math.round(11 * root.resolutionScale))
+                    color: root.isDarkTheme ? "#9aa0a6" : "#606770"
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                height: 1
+                color: root.isDarkTheme ? Qt.rgba(255, 255, 255, 0.08) : Qt.rgba(0, 0, 0, 0.08)
+                Layout.leftMargin: 4
+                Layout.rightMargin: 4
+            }
+
+            // Section: Discovered Devices to receive data
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.leftMargin: Math.round(6 * root.resolutionScale)
+                Layout.rightMargin: Math.round(6 * root.resolutionScale)
+                spacing: 4
+
+                Text {
+                    text: i18n("Devices to Receive Data")
+                    font.pixelSize: Math.max(10, Math.round(11 * root.resolutionScale))
+                    font.weight: Font.DemiBold
+                    color: root.accentColor
+                    Layout.fillWidth: true
+                }
+
+                Text {
+                    visible: Boolean(backend && backend.kdeConnectDevices && backend.kdeConnectDevices.length > 0)
+                    text: backend.kdeConnectDevices.length + " " + i18n("device(s)")
+                    font.pixelSize: Math.max(9, Math.round(10 * root.resolutionScale))
+                    color: root.isDarkTheme ? "#9aa0a6" : "#606770"
+                }
+            }
+
+            // Discovered devices list
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 4
+                visible: Boolean(backend && backend.kdeConnectDevices && backend.kdeConnectDevices.length > 0)
+
+                Repeater {
+                    model: (backend && backend.kdeConnectDevices) ? backend.kdeConnectDevices : []
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: Math.round(42 * root.resolutionScale)
+                        radius: Math.round(8 * root.resolutionScale)
+                        color: kdeDevMouse.containsMouse ? (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.08)) : (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.03))
+                        border.color: root.isDarkTheme ? Qt.rgba(255, 255, 255, 0.06) : Qt.rgba(0, 0, 0, 0.06)
+                        border.width: 1
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: Math.round(8 * root.resolutionScale)
+                            anchors.rightMargin: Math.round(6 * root.resolutionScale)
+                            spacing: Math.round(8 * root.resolutionScale)
+
+                            Kirigami.Icon {
+                                implicitWidth: Math.max(16, Math.round(18 * root.resolutionScale))
+                                implicitHeight: implicitWidth
+                                source: {
+                                    var t = (modelData.type || "").toLowerCase()
+                                    if (t === "tablet") return "tablet-symbolic"
+                                    if (t === "laptop" || t === "desktop" || t === "computer") return "computer-symbolic"
+                                    return "phone-symbolic"
+                                }
+                                fallback: Qt.resolvedUrl("../icons/phone-symbolic.svg")
+                                isMask: true
+                                color: root.isDarkTheme ? "#ffffff" : "#1a1a1a"
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 1
+
+                                Text {
+                                    text: modelData.name || i18n("Device")
+                                    font.pixelSize: Math.max(11, Math.round(12 * root.resolutionScale))
+                                    font.weight: Font.DemiBold
+                                    color: root.isDarkTheme ? "#ffffff" : "#1a1a1a"
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+
+                                Text {
+                                    text: (modelData.battery !== undefined && modelData.battery > 0)
+                                          ? (modelData.battery + "% " + i18n("Battery") + (modelData.charging ? (" • " + i18n("Charging")) : ""))
+                                          : (modelData.reachable ? i18n("Reachable") : i18n("Available"))
+                                    font.pixelSize: Math.max(9, Math.round(10 * root.resolutionScale))
+                                    color: root.isDarkTheme ? "#9aa0a6" : "#606770"
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                            }
+
+                            // Send File Button
+                            Rectangle {
+                                implicitWidth: Math.round(72 * root.resolutionScale)
+                                implicitHeight: Math.round(24 * root.resolutionScale)
+                                radius: height / 2
+                                color: kdeSendMouse.containsMouse ? Qt.darker(root.accentColor, 1.15) : root.accentColor
+
+                                RowLayout {
+                                    anchors.centerIn: parent
+                                    spacing: 3
+
+                                    Kirigami.Icon {
+                                        implicitWidth: 10
+                                        implicitHeight: 10
+                                        source: "document-send-symbolic"
+                                        fallback: Qt.resolvedUrl("../icons/document-send-symbolic.svg")
+                                        isMask: true
+                                        color: root.accentTextColor
+                                    }
+
+                                    Text {
+                                        text: i18n("Send File")
+                                        font.pixelSize: 10
+                                        font.weight: Font.Bold
+                                        color: root.accentTextColor
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: kdeSendMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        kdeconnectActionOverlay.visible = false
+                                        if (backend) backend.shareKdeConnect(modelData.id || "", modelData.name || "")
+                                    }
+                                }
+                            }
+                        }
+
+                        MouseArea {
+                            id: kdeDevMouse
+                            anchors.fill: parent
+                            anchors.rightMargin: Math.round(76 * root.resolutionScale)
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                kdeconnectActionOverlay.visible = false
+                                if (backend) backend.shareKdeConnect(modelData.id || "", modelData.name || "")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Empty state if no devices discovered
+            Rectangle {
+                visible: (!backend || !backend.kdeConnectDevices || backend.kdeConnectDevices.length === 0)
+                Layout.fillWidth: true
+                implicitHeight: Math.round(44 * root.resolutionScale)
+                radius: Math.round(8 * root.resolutionScale)
+                color: root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.03)
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: Math.round(8 * root.resolutionScale)
+                    anchors.rightMargin: Math.round(8 * root.resolutionScale)
+                    spacing: 8
+
+                    Kirigami.Icon {
+                        implicitWidth: 14
+                        implicitHeight: 14
+                        source: "kdeconnect-tray-symbolic"
+                        fallback: Qt.resolvedUrl("../icons/phone-symbolic.svg")
+                        isMask: true
+                        color: root.accentColor
+                    }
+
+                    Text {
+                        text: i18n("No connected devices online")
+                        font.pixelSize: Math.max(10, Math.round(11 * root.resolutionScale))
+                        color: root.isDarkTheme ? "#9aa0a6" : "#606770"
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                    }
+
+                    Text {
+                        text: i18n("Pair…")
+                        font.pixelSize: Math.max(10, Math.round(11 * root.resolutionScale))
+                        font.weight: Font.Bold
+                        color: root.accentColor
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                kdeconnectActionOverlay.visible = false
+                                if (backend) backend.openKdeConnect()
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                height: 1
+                color: root.isDarkTheme ? Qt.rgba(255, 255, 255, 0.08) : Qt.rgba(0, 0, 0, 0.08)
+                Layout.leftMargin: 4
+                Layout.rightMargin: 4
+            }
+
+            // Option: Devices & Details… (Opens full subview)
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: Math.round(34 * root.resolutionScale)
+                radius: Math.round(8 * root.resolutionScale)
+                color: kdeMoreMouse.containsMouse
+                       ? (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.07))
+                       : "transparent"
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: Math.round(8 * root.resolutionScale)
+                    anchors.rightMargin: Math.round(8 * root.resolutionScale)
+                    spacing: Math.round(8 * root.resolutionScale)
+
+                    Kirigami.Icon {
+                        implicitWidth: Math.max(13, Math.round(14 * root.resolutionScale))
+                        implicitHeight: implicitWidth
+                        source: "view-list-details-symbolic"
+                        isMask: true
+                        color: root.isDarkTheme ? "#9aa0a6" : "#606770"
+                    }
+
+                    Text {
+                        text: i18n("Devices & Details…")
+                        font.pixelSize: Math.max(11, Math.round(12 * root.resolutionScale))
+                        color: root.isDarkTheme ? "#e0e0e0" : "#1a1a1a"
+                        Layout.fillWidth: true
+                    }
+
+                    Kirigami.Icon {
+                        implicitWidth: 12
+                        implicitHeight: 12
+                        source: "go-next-symbolic"
+                        isMask: true
+                        color: root.isDarkTheme ? "#9aa0a6" : "#606770"
+                    }
+                }
+
+                MouseArea {
+                    id: kdeMoreMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        kdeconnectActionOverlay.visible = false
+                        if (backend) backend.refreshKdeConnect()
+                        root.activeView = "kdeconnect"
+                    }
+                }
+            }
+        }
+    }
+
+    function toggleLocalSendActionMenu() {
+        if (localsendActionOverlay.visible) {
+            localsendActionOverlay.visible = false
+            return
+        }
+        powerOverlay.visible = false
+        if (typeof kdeconnectActionOverlay !== "undefined" && kdeconnectActionOverlay) kdeconnectActionOverlay.visible = false
+        if (typeof toggleLocalSend !== "undefined" && toggleLocalSend) {
+            var pt = toggleLocalSend.mapToItem(root, 0, 0)
+            var menuW = localsendActionOverlay.width
+            var menuH = localsendActionOverlay.height
+
+            var posX = Math.max(root.contentMargin, Math.min(root.width - menuW - root.contentMargin, pt.x))
+            var posY = pt.y + toggleLocalSend.height + Math.round(6 * root.resolutionScale)
+            if (posY + menuH > root.height - root.contentMargin) {
+                posY = pt.y - menuH - Math.round(6 * root.resolutionScale)
+            }
+            localsendActionOverlay.targetX = posX
+            localsendActionOverlay.targetY = Math.max(root.contentMargin, posY)
+            localsendActionOverlay.visible = true
+        }
+    }
+
+    function toggleKdeActionMenu() {
+        if (kdeconnectActionOverlay.visible) {
+            kdeconnectActionOverlay.visible = false
+            return
+        }
+        powerOverlay.visible = false
+        if (typeof localsendActionOverlay !== "undefined" && localsendActionOverlay) localsendActionOverlay.visible = false
+        if (typeof toggleKde !== "undefined" && toggleKde) {
+            var pt = toggleKde.mapToItem(root, 0, 0)
+            var menuW = kdeconnectActionOverlay.width
+            var menuH = kdeconnectActionOverlay.height
+
+            var posX = Math.max(root.contentMargin, Math.min(root.width - menuW - root.contentMargin, pt.x))
+            var posY = pt.y + toggleKde.height + Math.round(6 * root.resolutionScale)
+            if (posY + menuH > root.height - root.contentMargin) {
+                posY = pt.y - menuH - Math.round(6 * root.resolutionScale)
+            }
+            kdeconnectActionOverlay.targetX = posX
+            kdeconnectActionOverlay.targetY = Math.max(root.contentMargin, posY)
+            kdeconnectActionOverlay.visible = true
+        }
+    }
+
+    // Transparent dismiss area — clicking anywhere outside either overlay hides them
     MouseArea {
         id: overlayDismiss
         anchors.fill: parent
         z: 98
-        visible: powerOverlay.visible
-        onClicked: { powerOverlay.visible = false }
+        visible: powerOverlay.visible || localsendActionOverlay.visible || (typeof kdeconnectActionOverlay !== "undefined" && kdeconnectActionOverlay.visible)
+        onClicked: {
+            powerOverlay.visible = false
+            localsendActionOverlay.visible = false
+            if (typeof kdeconnectActionOverlay !== "undefined" && kdeconnectActionOverlay) kdeconnectActionOverlay.visible = false
+        }
     }
 
     // Wi-Fi Sub-View Container
@@ -1838,13 +3220,18 @@ Rectangle {
         anchors.fill: parent
         visible: root.activeView === "network"
         isDarkTheme: root.isDarkTheme
+        accentColor: root.accentColor
+        accentTextColor: root.accentTextColor
+        palette.highlight: root.accentColor
+        palette.highlightedText: root.accentTextColor
         wifiEnabled: backend ? backend.wifiEnabled : true
         hotspotEnabled: backend ? backend.hotspotEnabled : false
         activeSsid: backend ? backend.wifiSsid : ""
         networksModel: (backend && backend.wifiNetworks) ? backend.wifiNetworks : []
         onBackClicked: root.activeView = "main"
         onToggleWifi: if (backend) backend.toggleWifi(enabled)
-        onConnectToSsid: if (backend) backend.connectWifi(ssid)
+        onConnectToSsid: function(ssid) { if (backend) backend.connectWifi(ssid) }
+        onDisconnectClicked: function(ssid) { if (backend) backend.disconnectWifi(ssid) }
         onRefreshClicked: if (backend) backend.refreshWifi()
     }
 
@@ -1853,6 +3240,10 @@ Rectangle {
         anchors.fill: parent
         visible: root.activeView === "bluetooth"
         isDarkTheme: root.isDarkTheme
+        accentColor: root.accentColor
+        accentTextColor: root.accentTextColor
+        palette.highlight: root.accentColor
+        palette.highlightedText: root.accentTextColor
         btEnabled: backend ? backend.btEnabled : true
         isScanning: backend ? backend.btScanning : false
         devicesModel: (backend && backend.btDevices) ? backend.btDevices : []
@@ -1860,8 +3251,9 @@ Rectangle {
         onToggleBt: if (backend) backend.toggleBluetooth(enabled)
         onToggleConnectDevice: if (backend) backend.toggleBtDevice(mac, currentlyConnected)
         onPairClicked: function(mac) { if (backend) backend.pairBtDevice(mac) }
+        onUnpairClicked: function(mac) { if (backend) backend.unpairBtDevice(mac) }
         onOpenSettingsClicked: if (backend) backend.openBluetoothSettings()
-        onScanClicked: if (backend) backend.refreshBluetoothDevices()
+        onScanClicked: if (backend) backend.scanBluetooth()
     }
 
     // KDE Connect Sub-View Container
@@ -1869,13 +3261,17 @@ Rectangle {
         anchors.fill: parent
         visible: root.activeView === "kdeconnect"
         isDarkTheme: root.isDarkTheme
+        accentColor: root.accentColor
+        accentTextColor: root.accentTextColor
+        palette.highlight: root.accentColor
+        palette.highlightedText: root.accentTextColor
         backend: root.backend
         devicesModel: (backend && backend.kdeConnectDevices) ? backend.kdeConnectDevices : []
         onBackClicked: root.activeView = "main"
         onRefreshClicked: if (backend) backend.refreshKdeConnect()
         onRingClicked: function(devId) { if (backend) backend.ringKdeConnect(devId) }
         onPingClicked: function(devId) { if (backend) backend.pingKdeConnect(devId) }
-        onShareClicked: function(devId) { if (backend) backend.shareKdeConnect(devId) }
+        onShareClicked: function(devId, devName) { if (backend) backend.shareKdeConnect(devId, devName) }
         onSmsClicked: function() { if (backend) backend.smsKdeConnect() }
         onBrowseClicked: function(devId) { if (backend) backend.browseKdeConnect(devId) }
         onPairClicked: function(devId) { if (backend) backend.pairKdeConnect(devId) }
@@ -1888,13 +3284,23 @@ Rectangle {
         anchors.fill: parent
         visible: root.activeView === "localsend"
         isDarkTheme: root.isDarkTheme
+        accentColor: root.accentColor
+        accentTextColor: root.accentTextColor
+        palette.highlight: root.accentColor
+        palette.highlightedText: root.accentTextColor
         backend: root.backend
         devicesModel: (backend && backend.localsendDevices) ? backend.localsendDevices : []
-        onBackClicked: root.activeView = "main"
+        onBackClicked: {
+            if (backend) backend.clearLocalSendStagedFiles()
+            root.activeView = "main"
+        }
         onRefreshClicked: if (backend) backend.refreshLocalSend()
         onOpenLocalSendClicked: if (backend) backend.openLocalSend()
-        onSendToPeerClicked: function(peerIp, peerPort, peerName) {
-            if (backend) backend.sendLocalSendToPeer(peerIp, peerPort, peerName)
+        onBrowseFilesClicked: if (backend) backend.browseLocalSendFiles()
+        onClearStagedFilesClicked: if (backend) backend.clearLocalSendStagedFiles()
+        onToggleReceiveClicked: if (backend) backend.toggleLocalSendReceive()
+        onSendToPeerClicked: function(peerIp, peerPort, peerName, filePath) {
+            if (backend) backend.sendLocalSendToPeer(peerIp, peerPort, peerName, filePath)
         }
     }
 
@@ -1903,6 +3309,10 @@ Rectangle {
         anchors.fill: parent
         visible: root.activeView === "power"
         isDarkTheme: root.isDarkTheme
+        accentColor: root.accentColor
+        accentTextColor: root.accentTextColor
+        palette.highlight: root.accentColor
+        palette.highlightedText: root.accentTextColor
         currentProfile: backend ? backend.powerProfile : "balanced"
         onBackClicked: root.activeView = "main"
         onSelectProfile: function(profile) {
@@ -1915,6 +3325,10 @@ Rectangle {
         anchors.fill: parent
         visible: root.activeView === "dnd"
         isDarkTheme: root.isDarkTheme
+        accentColor: root.accentColor
+        accentTextColor: root.accentTextColor
+        palette.highlight: root.accentColor
+        palette.highlightedText: root.accentTextColor
         dndEnabled: backend ? backend.dndEnabled : false
         dndMode: backend ? backend.dndMode : "until_off"
         dndUntilText: backend ? backend.dndUntilText : ""
@@ -1932,6 +3346,10 @@ Rectangle {
         anchors.fill: parent
         visible: root.activeView === "camera"
         isDarkTheme: root.isDarkTheme
+        accentColor: root.accentColor
+        accentTextColor: root.accentTextColor
+        palette.highlight: root.accentColor
+        palette.highlightedText: root.accentTextColor
         cameraBlocked: backend ? backend.cameraBlocked : false
         cameraApps: (backend && backend.cameraApps) ? backend.cameraApps : []
         onBackClicked: root.activeView = "main"
@@ -1947,6 +3365,10 @@ Rectangle {
         anchors.fill: parent
         visible: root.activeView === "microphone"
         isDarkTheme: root.isDarkTheme
+        accentColor: root.accentColor
+        accentTextColor: root.accentTextColor
+        palette.highlight: root.accentColor
+        palette.highlightedText: root.accentTextColor
         micMuted: backend ? backend.micMuted : false
         micApps: (backend && backend.micApps) ? backend.micApps : []
         onBackClicked: root.activeView = "main"
@@ -1962,6 +3384,10 @@ Rectangle {
         anchors.fill: parent
         visible: root.activeView === "location"
         isDarkTheme: root.isDarkTheme
+        accentColor: root.accentColor
+        accentTextColor: root.accentTextColor
+        palette.highlight: root.accentColor
+        palette.highlightedText: root.accentTextColor
         locationEnabled: backend ? backend.locationEnabled : false
         locationApps: (backend && backend.locationApps) ? backend.locationApps : []
         onBackClicked: root.activeView = "main"
@@ -1977,16 +3403,18 @@ Rectangle {
         anchors.fill: parent
         visible: root.activeView === "hotspot"
         isDarkTheme: root.isDarkTheme
+        accentColor: root.accentColor
+        accentTextColor: root.accentTextColor
+        palette.highlight: root.accentColor
+        palette.highlightedText: root.accentTextColor
         hotspotEnabled: backend ? backend.hotspotEnabled : false
         hotspotSsid: (backend && backend.hotspotSsid) ? backend.hotspotSsid : "Hotspot"
         hotspotPassword: (backend && backend.hotspotPassword) ? backend.hotspotPassword : ""
+        hotspotClients: (backend && backend.hotspotClients) ? backend.hotspotClients : []
         onBackClicked: root.activeView = "main"
         onToggleHotspot: if (backend) backend.toggleHotspot(!backend.hotspotEnabled)
         onRefreshClicked: if (backend) backend.refreshHotspot()
         onOpenSettingsClicked: if (backend) backend.openHotspotSettings()
-        onConfigureHotspot: function(ssid, password) {
-            if (backend && backend.configureHotspot) backend.configureHotspot(ssid, password)
-        }
     }
 
     // Widget Settings Sub-View Container
@@ -1995,6 +3423,9 @@ Rectangle {
         visible: root.activeView === "settings"
         backend: root.backend
         isDarkTheme: root.isDarkTheme
+        accentColor: root.accentColor
+        palette.highlight: root.accentColor
+        palette.highlightedText: root.accentTextColor
         onBackClicked: root.activeView = "main"
         onOpenWindowClicked: if (backend && backend.openWidgetSettings) backend.openWidgetSettings()
     }
@@ -2005,6 +3436,9 @@ Rectangle {
         visible: root.activeView === "volume"
         backend: root.backend
         isDarkTheme: root.isDarkTheme
+        accentColor: root.accentColor
+        palette.highlight: root.accentColor
+        palette.highlightedText: root.accentTextColor
         resolutionScale: root.resolutionScale
         onBackClicked: root.activeView = "main"
     }
@@ -2015,6 +3449,9 @@ Rectangle {
         visible: root.activeView === "brightness"
         backend: root.backend
         isDarkTheme: root.isDarkTheme
+        accentColor: root.accentColor
+        palette.highlight: root.accentColor
+        palette.highlightedText: root.accentTextColor
         resolutionScale: root.resolutionScale
         onBackClicked: root.activeView = "main"
     }

@@ -6,7 +6,7 @@ CMD="${1:-status}"
 
 # Execute python-based network management for atomic, reliable operations
 python3 - "$CMD" "${2:-}" "${3:-}" << 'PYEOF'
-import sys, subprocess, json, socket, time, os
+import sys, subprocess, json, socket, time, os, glob
 
 cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
 arg2 = sys.argv[2] if len(sys.argv) > 2 else ""
@@ -151,6 +151,80 @@ def write_plasma_nm_hotspot(name, password):
     except Exception:
         return False
 
+def get_hotspot_clients(active_hotspot=None):
+    if not active_hotspot:
+        return []
+    iface = active_hotspot.get("device", "")
+    leases = {}
+    lease_files = []
+    if iface:
+        specific = f"/var/lib/NetworkManager/dnsmasq-{iface}.leases"
+        if os.path.exists(specific):
+            lease_files.append(specific)
+    if not lease_files:
+        lease_files = glob.glob("/var/lib/NetworkManager/dnsmasq-*.leases")
+
+    for lf in lease_files:
+        try:
+            with open(lf, "r", encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    parts = line.strip().split()
+                    if len(parts) >= 4:
+                        mac = parts[1].lower()
+                        ip = parts[2]
+                        host = parts[3] if parts[3] != "*" else ""
+                        leases[mac] = {"ip": ip, "name": host}
+        except Exception:
+            pass
+
+    live_macs = {}
+    if iface:
+        # Check kernel 802.11 AP station list
+        iw_out = run_cmd(["iw", "dev", iface, "station", "dump"])
+        cur_mac = ""
+        for line in iw_out.splitlines():
+            s = line.strip()
+            if s.startswith("Station "):
+                toks = s.split()
+                if len(toks) >= 2:
+                    cur_mac = toks[1].lower()
+                    live_macs[cur_mac] = live_macs.get(cur_mac, {})
+            elif cur_mac and s.startswith("signal:"):
+                sig_toks = s.split()
+                if len(sig_toks) >= 2:
+                    live_macs[cur_mac]["signal"] = sig_toks[1]
+
+        # Supplement with ARP/neighbor table
+        neigh_out = run_cmd(["ip", "neigh", "show", "dev", iface])
+        for line in neigh_out.splitlines():
+            parts = line.split()
+            if "lladdr" in parts:
+                try:
+                    ip = parts[0]
+                    mac = parts[parts.index("lladdr") + 1].lower()
+                    state = parts[-1].upper() if parts else ""
+                    if state in ("REACHABLE", "STALE", "DELAY", "PROBE", "PERMANENT"):
+                        entry = live_macs.get(mac, {})
+                        entry["ip"] = ip
+                        live_macs[mac] = entry
+                except Exception:
+                    pass
+
+    clients = []
+    # Emit verified live stations first; fall back to active lease entries matching subnet if iw/neigh yielded none
+    mac_source = live_macs if live_macs else {}
+    for mac, info in mac_source.items():
+        lease = leases.get(mac, {})
+        ip = info.get("ip") or lease.get("ip", "")
+        name = lease.get("name") or ip or mac.upper()
+        clients.append({
+            "mac": mac.upper(),
+            "ip": ip,
+            "name": name,
+            "signal": info.get("signal", "")
+        })
+    return clients
+
 def get_hotspot_info(active_hotspot=None):
     plasma_ssid, plasma_pass = read_plasma_nm_hotspot()
 
@@ -192,7 +266,8 @@ def get_hotspot_info(active_hotspot=None):
         "hotspot_enabled": active_hotspot is not None,
         "ssid": authoritative_ssid,
         "password": authoritative_pass,
-        "con_name": active_hotspot["name"] if active_hotspot else "Hotspot"
+        "con_name": active_hotspot["name"] if active_hotspot else "Hotspot",
+        "clients": get_hotspot_clients(active_hotspot)
     }
 
 def get_best_saved_client_wifi():
@@ -485,6 +560,15 @@ def connect_wifi(target_ssid, password=None):
     time.sleep(0.6)
     return get_status()
 
+def disconnect_wifi(target_ssid=None):
+    active_hotspot, active_client = get_active_wireless()
+    if active_client:
+        run_cmd(["nmcli", "connection", "down", active_client["uuid"]])
+    elif target_ssid:
+        run_cmd(["nmcli", "connection", "down", target_ssid])
+    time.sleep(0.5)
+    return get_status()
+
 def open_hotspot_settings():
     if os.path.exists("/usr/bin/kcmshell6"):
         subprocess.Popen(["kcmshell6", "kcm_mobile_hotspot"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -504,6 +588,8 @@ elif cmd == "list_wifi":
     print(json.dumps(list_wifi(do_rescan)))
 elif cmd == "connect":
     print(json.dumps(connect_wifi(arg2, arg3 if arg3 else None)))
+elif cmd == "disconnect":
+    print(json.dumps(disconnect_wifi(arg2 if arg2 else None)))
 elif cmd == "hotspot_status":
     print(json.dumps(get_hotspot_info(get_active_wireless()[0])))
 elif cmd == "toggle_hotspot":

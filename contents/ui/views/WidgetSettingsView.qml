@@ -16,7 +16,7 @@ Rectangle {
     signal backClicked()
     signal openWindowClicked()
 
-    readonly property color accentColor: (Kirigami.Theme.highlightColor !== undefined && Kirigami.Theme.highlightColor.a > 0) ? Kirigami.Theme.highlightColor : "#3584e4"
+    property color accentColor: (Kirigami.Theme.highlightColor !== undefined && Kirigami.Theme.highlightColor.a > 0) ? Kirigami.Theme.highlightColor : "#3584e4"
 
     color: "transparent"
 
@@ -837,6 +837,67 @@ Rectangle {
                         item.subtitle = "Frosted glass blur restricted to card region"
                         item.configKey = "panelBlurEnabled"
                         item.checkedState = Qt.binding(function() { return backend ? backend.panelBlurEnabled : true })
+                    }
+                }
+
+                // Accent Color Scheme Picker
+                Rectangle {
+                    Layout.fillWidth: true
+                    height: 54
+                    radius: 12
+                    color: root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.04) : Qt.rgba(0, 0, 0, 0.03)
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 8
+
+                        Text {
+                            text: "Color Scheme"
+                            font.pixelSize: 12
+                            font.weight: Font.Medium
+                            color: root.isDarkTheme ? "#ffffff" : "#1a1a1a"
+                            Layout.fillWidth: true
+                        }
+
+                        Row {
+                            spacing: 5
+
+                            Repeater {
+                                model: [
+                                    { key: "system", swatch: (Kirigami.Theme.highlightColor !== undefined && Kirigami.Theme.highlightColor.a > 0) ? Kirigami.Theme.highlightColor : "#3584e4", label: "System" },
+                                    { key: "blue", swatch: "#3584e4", label: "Blue" },
+                                    { key: "teal", swatch: "#0097a7", label: "Teal" },
+                                    { key: "green", swatch: "#2ec27e", label: "Green" },
+                                    { key: "purple", swatch: "#9141ac", label: "Purple" },
+                                    { key: "orange", swatch: "#e66100", label: "Orange" },
+                                    { key: "red", swatch: "#e01b24", label: "Red" }
+                                ]
+
+                                Rectangle {
+                                    width: 22
+                                    height: 22
+                                    radius: 11
+                                    color: modelData.swatch
+                                    border.width: (backend ? backend.accentColorScheme === modelData.key : modelData.key === "system") ? 2 : 1
+                                    border.color: (backend ? backend.accentColorScheme === modelData.key : modelData.key === "system")
+                                                  ? (root.isDarkTheme ? "#ffffff" : "#1a1a1a")
+                                                  : Qt.rgba(1, 1, 1, 0.25)
+
+                                    MouseArea {
+                                        id: swatchMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: if (backend) backend.setWidgetConfig("accentColorScheme", modelData.key)
+                                    }
+
+                                    ToolTip.visible: swatchMouse.containsMouse
+                                    ToolTip.delay: 250
+                                    ToolTip.text: modelData.label
+                                }
+                            }
+                        }
                     }
                 }
 

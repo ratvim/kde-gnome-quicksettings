@@ -1,18 +1,20 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls
-import QtQuick.Shapes
 import org.kde.kirigami as Kirigami
 
 /**
  * PillToggle.qml - GNOME Quick Settings Toggle Button
- * Supports standard GNOME capsule pill (2 columns, icon + text + chevron)
- * as well as customizable compact icon shapes (Circle, Rounded Square, Water Drop, Squircle - 4 columns).
+ * Supports two capsule sizes per toggle:
+ *   - "pill":   Full-size capsule (2 grid units, icon badge + title + subtitle + chevron)
+ *   - "circle": Half-size cylinder/pill (1 grid unit, centered icon + menu dot)
+ * Also supports inline Edit Mode for dragging to reorder and toggling size individually.
  */
 Rectangle {
     id: root
 
-    // Properties
+    // Core Properties
+    property string tileKey: ""
     property string title: "Toggle"
     property string subtitle: "Off"
     property string iconName: "dialog-information"
@@ -28,39 +30,64 @@ Rectangle {
     property color inactiveIconBg: isDarkTheme ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.08)
     property color activeIconBg: Qt.rgba(1, 1, 1, 0.22)
     property color inactiveIconColor: isDarkTheme ? Qt.rgba(255, 255, 255, 0.65) : Qt.rgba(0, 0, 0, 0.45)
-    property real pillRadius: 20
+    property real pillRadius: height / 2
     property int iconSize: (typeof plasmoid !== "undefined" && plasmoid.configuration && plasmoid.configuration.tileIconSize !== undefined) ? plasmoid.configuration.tileIconSize : 20
 
-    property string toggleShape: (typeof plasmoid !== "undefined" && plasmoid.configuration && plasmoid.configuration.toggleShape !== undefined && plasmoid.configuration.toggleShape !== "") ? plasmoid.configuration.toggleShape : "pill"
-    readonly property bool isCompactShape: toggleShape !== "pill"
+    // Two shapes only: "pill" (full size) or "circle" (half-size cylinder)
+    property string toggleShape: "pill"
+    readonly property bool isCompactShape: toggleShape === "circle"
+
+    // Edit Mode state
+    property bool editMode: false
+    property bool isDragging: false
+    property bool animatePosition: false
+
+    // Uniform icon sizing across both full and half cylinder shapes
+    readonly property int effectiveIconSize: Math.max(18, Math.min(26, root.iconSize))
+
+    // Symbolic icons are tinted via isMask; full-color/KDE Connect icons keep native theme palette
+    readonly property bool allowIconMask: root.iconName.indexOf("localsend") === -1 && root.iconName.indexOf("kdeconnect") === -1
 
     signal toggled(bool newState)
     signal menuClicked()
+    signal shapeToggleRequested(string key)
+    signal tileDragStarted(string key, real px, real py)
+    signal tileDragMoved(string key, real px, real py)
+    signal tileDragEnded(string key, real px, real py)
 
+    readonly property int capsuleHeight: Math.max(56, root.iconSize + 36)
     implicitWidth: 180
-    implicitHeight: isCompactShape ? width : Math.max(56, root.iconSize + 36)
+    implicitHeight: capsuleHeight
     height: implicitHeight
 
-    radius: {
-        if (root.toggleShape === "circle") return width / 2
-        if (root.toggleShape === "rounded_square") return Math.round(width * 0.26)
-        if (root.toggleShape === "water_drop") return 0
-        return root.pillRadius
+    radius: root.height / 2
+
+    readonly property color effectiveBgColor: checked ? activeColor : ((mouseArea.containsMouse && !root.editMode) ? (isDarkTheme ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.09)) : inactiveColor)
+    readonly property color effectiveBorderColor: {
+        if (root.isDragging) return root.activeColor
+        if (root.editMode) return isDarkTheme ? Qt.rgba(255, 255, 255, 0.30) : Qt.rgba(0, 0, 0, 0.25)
+        return checked ? Qt.rgba(1, 1, 1, 0.15) : (isDarkTheme ? Qt.rgba(255, 255, 255, 0.06) : Qt.rgba(0, 0, 0, 0.08))
     }
-    topLeftRadius: (root.toggleShape === "water_drop") ? (width / 2) : radius
-    bottomLeftRadius: (root.toggleShape === "water_drop") ? (width / 2) : radius
-    bottomRightRadius: (root.toggleShape === "water_drop") ? (width / 2) : radius
-    topRightRadius: (root.toggleShape === "water_drop") ? Math.max(6, Math.round(width * 0.12)) : radius
 
-    readonly property color effectiveBgColor: checked ? activeColor : (mouseArea.containsMouse ? (isDarkTheme ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(0, 0, 0, 0.09)) : inactiveColor)
-    readonly property color effectiveBorderColor: checked ? Qt.rgba(1, 1, 1, 0.15) : (isDarkTheme ? Qt.rgba(255, 255, 255, 0.06) : Qt.rgba(0, 0, 0, 0.08))
+    color: root.effectiveBgColor
+    border.color: root.effectiveBorderColor
+    border.width: root.isDragging ? 2 : 1
 
-    color: (root.toggleShape === "squircle") ? "transparent" : root.effectiveBgColor
-    border.color: (root.toggleShape === "squircle") ? "transparent" : root.effectiveBorderColor
-    border.width: (root.toggleShape === "squircle") ? 0 : 1
+    scale: root.isDragging ? 1.04 : ((mouseArea.pressed && !root.editMode) ? 0.97 : (mouseArea.containsMouse ? 1.01 : 1.0))
+    opacity: root.isDragging ? 0.92 : 1.0
 
-    scale: mouseArea.pressed ? 0.97 : (mouseArea.containsMouse ? 1.01 : 1.0)
-
+    Behavior on x {
+        enabled: root.animatePosition && !root.isDragging
+        NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+    }
+    Behavior on y {
+        enabled: root.animatePosition && !root.isDragging
+        NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+    }
+    Behavior on width {
+        enabled: root.animatePosition && !root.isDragging
+        NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+    }
     Behavior on color {
         ColorAnimation { duration: 180; easing.type: Easing.OutCubic }
     }
@@ -68,95 +95,25 @@ Rectangle {
         NumberAnimation { duration: 120; easing.type: Easing.OutQuad }
     }
 
-    // Continuous Curvature Squircle Shape
-    Shape {
-        id: squircleShape
-        anchors.fill: parent
-        visible: root.isCompactShape && root.toggleShape === "squircle"
-        layer.enabled: true
-        layer.samples: 4
-        ShapePath {
-            strokeColor: root.effectiveBorderColor
-            strokeWidth: 1
-            fillColor: root.effectiveBgColor
-            joinStyle: ShapePath.RoundJoin
-            startX: root.width * 0.5
-            startY: 1
-            PathCubic {
-                control1X: root.width * 0.72; control1Y: 1
-                control2X: root.width - 1; control2Y: root.height * 0.28
-                x: root.width - 1; y: root.height * 0.5
-            }
-            PathCubic {
-                control1X: root.width - 1; control1Y: root.height * 0.72
-                control2X: root.width * 0.72; control2Y: root.height - 1
-                x: root.width * 0.5; y: root.height - 1
-            }
-            PathCubic {
-                control1X: root.width * 0.28; control1Y: root.height - 1
-                control2X: 1; control2Y: root.height * 0.72
-                x: 1; y: root.height * 0.5
-            }
-            PathCubic {
-                control1X: 1; control1Y: root.height * 0.28
-                control2X: root.width * 0.28; control2Y: 1
-                x: root.width * 0.5; y: 1
-            }
-        }
-    }
-
-    // Compact View (Icon-only, no text)
-    Item {
-        id: compactView
-        anchors.fill: parent
-        visible: root.isCompactShape
-
-        Kirigami.Icon {
-            id: compactIcon
-            anchors.centerIn: parent
-            anchors.horizontalCenterOffset: (root.toggleShape === "water_drop") ? -1 : 0
-            anchors.verticalCenterOffset: (root.toggleShape === "water_drop") ? 1 : 0
-            implicitWidth: Math.max(22, Math.round(root.iconSize * 1.25))
-            implicitHeight: implicitWidth
-            source: root.iconName
-            fallback: root.iconFallback
-            color: root.checked ? root.activeTextColor : (mouseArea.containsMouse ? root.inactiveTextColor : root.inactiveIconColor)
-            isMask: true
-        }
-
-        // Subtle menu indicator dot at bottom center if hasMenu is true
-        Rectangle {
-            visible: root.hasMenu
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: Math.max(4, Math.round(root.height * 0.08))
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: 4
-            height: 4
-            radius: 2
-            color: root.checked ? Qt.rgba(root.activeTextColor.r, root.activeTextColor.g, root.activeTextColor.b, 0.7) : (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.35) : Qt.rgba(0, 0, 0, 0.3))
-        }
-    }
-
-    ToolTip {
-        visible: root.isCompactShape && mouseArea.containsMouse
-        delay: 350
-        text: root.title + ((root.subtitle && root.subtitle !== "") ? (" • " + root.subtitle) : "")
-    }
-
-    // Standard Pill View (Icon badge, Title & Subtitle, optional Chevron)
+    // Unified Toggle Layout (Full-Size Pill shows text; Half-Size Cylinder hides text)
     RowLayout {
         anchors.fill: parent
-        anchors.leftMargin: 10
-        anchors.rightMargin: root.hasMenu ? 4 : 14
-        spacing: 10
-        visible: !root.isCompactShape
+        anchors.leftMargin: (root.isCompactShape && (!root.hasMenu || root.editMode)) ? (root.editMode ? 8 : 0) : 10
+        anchors.rightMargin: root.editMode ? 34 : (root.hasMenu ? (root.isCompactShape ? 4 : 4) : (root.isCompactShape ? 0 : 14))
+        spacing: root.isCompactShape ? 4 : 10
+
+        Item {
+            Layout.fillWidth: true
+            visible: root.isCompactShape && !root.hasMenu && !root.editMode
+        }
 
         Rectangle {
             id: iconBadge
-            Layout.preferredWidth: Math.max(36, root.iconSize + 16)
-            Layout.preferredHeight: Math.max(36, root.iconSize + 16)
+            readonly property int badgeDim: Math.min(root.height - 14, Math.max(36, root.effectiveIconSize + 16))
+            Layout.preferredWidth: badgeDim
+            Layout.preferredHeight: badgeDim
             Layout.alignment: Qt.AlignVCenter
-            radius: Layout.preferredWidth / 2
+            radius: badgeDim / 2
             color: root.checked ? root.activeIconBg : root.inactiveIconBg
 
             Behavior on color {
@@ -165,17 +122,29 @@ Rectangle {
 
             Kirigami.Icon {
                 id: kirigamiIcon
+                readonly property color targetColor: root.checked ? root.activeTextColor : root.inactiveIconColor
                 anchors.centerIn: parent
-                implicitWidth: root.iconSize
-                implicitHeight: root.iconSize
+                width: root.effectiveIconSize
+                height: root.effectiveIconSize
+                implicitWidth: width
+                implicitHeight: height
                 source: root.iconName
                 fallback: root.iconFallback
-                color: root.checked ? root.activeTextColor : root.inactiveIconColor
-                isMask: true
+                color: root.allowIconMask ? targetColor : "transparent"
+                isMask: root.allowIconMask
+                Kirigami.Theme.inherit: root.allowIconMask
+                Kirigami.Theme.colorSet: Kirigami.Theme.Window
+                Kirigami.Theme.textColor: targetColor
             }
         }
 
+        Item {
+            Layout.fillWidth: true
+            visible: root.isCompactShape
+        }
+
         ColumnLayout {
+            visible: !root.isCompactShape
             Layout.fillWidth: true
             Layout.alignment: Qt.AlignVCenter
             spacing: 2
@@ -201,8 +170,8 @@ Rectangle {
 
         Item {
             id: chevronContainer
-            visible: root.hasMenu
-            Layout.preferredWidth: 32
+            visible: root.hasMenu && !root.editMode
+            Layout.preferredWidth: root.isCompactShape ? 26 : 32
             Layout.preferredHeight: parent.height - 12
             Layout.alignment: Qt.AlignVCenter
 
@@ -218,7 +187,7 @@ Rectangle {
                 id: chevronBg
                 anchors.fill: parent
                 anchors.leftMargin: 2
-                radius: 16
+                radius: height / 2
                 color: chevronMouse.containsMouse ? (root.checked ? Qt.rgba(1, 1, 1, 0.2) : Qt.rgba(1, 1, 1, 0.1)) : "transparent"
 
                 Kirigami.Icon {
@@ -233,7 +202,8 @@ Rectangle {
                 MouseArea {
                     id: chevronMouse
                     anchors.fill: parent
-                    hoverEnabled: true
+                    enabled: root.hasMenu && !root.editMode
+                    hoverEnabled: enabled
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
                         root.menuClicked()
@@ -243,27 +213,125 @@ Rectangle {
         }
     }
 
+    ToolTip {
+        visible: !root.isDragging && root.isCompactShape && mouseArea.containsMouse && !editShapeMouse.containsMouse && !chevronMouse.containsMouse
+        delay: 350
+        text: root.title + ((root.subtitle && root.subtitle !== "") ? (" • " + root.subtitle) : "")
+    }
+
+    // Per-Toggle Size Switch Button (Visible only in Edit Mode)
+    Rectangle {
+        id: editShapeBtn
+        visible: root.editMode
+        z: 20
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.right: parent.right
+        anchors.rightMargin: root.isCompactShape ? 8 : 10
+        width: 24
+        height: 24
+        radius: 12
+        color: {
+            if (editShapeMouse.containsMouse) {
+                return root.checked ? Qt.rgba(1, 1, 1, 0.36) : (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.24) : Qt.rgba(0, 0, 0, 0.18))
+            }
+            return root.checked ? Qt.rgba(1, 1, 1, 0.22) : (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.13) : Qt.rgba(0, 0, 0, 0.09))
+        }
+        border.width: 1
+        border.color: root.checked ? Qt.rgba(1, 1, 1, 0.35) : (root.isDarkTheme ? Qt.rgba(255, 255, 255, 0.22) : Qt.rgba(0, 0, 0, 0.15))
+
+        Kirigami.Icon {
+            anchors.centerIn: parent
+            width: 13
+            height: 13
+            source: root.isCompactShape ? "view-fullscreen-symbolic" : "view-restore-symbolic"
+            isMask: true
+            color: root.checked ? root.activeTextColor : root.inactiveTextColor
+        }
+
+        MouseArea {
+            id: editShapeMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
+                root.shapeToggleRequested(root.tileKey)
+            }
+        }
+
+        ToolTip.visible: editShapeMouse.containsMouse
+        ToolTip.delay: 250
+        ToolTip.text: root.isCompactShape ? i18n("Switch to Full Size") : i18n("Switch to Half Size")
+    }
+
+    // Main interaction / Edit Mode drag handler
     MouseArea {
         id: mouseArea
         anchors.fill: parent
-        anchors.rightMargin: (!root.isCompactShape && root.hasMenu) ? (chevronContainer.width + 4) : 0
+        anchors.rightMargin: root.editMode ? 34 : (root.hasMenu ? (chevronContainer.width + 6) : 0)
         hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
-        acceptedButtons: Qt.LeftButton | Qt.RightButton
-        onClicked: function(mouse) {
-            if (mouse.button === Qt.RightButton) {
-                root.toggled(!root.checked)
+        preventStealing: root.editMode
+        cursorShape: root.editMode ? (root.isDragging ? Qt.ClosedHandCursor : Qt.OpenHandCursor) : Qt.PointingHandCursor
+        acceptedButtons: root.editMode ? Qt.LeftButton : (Qt.LeftButton | Qt.RightButton)
+
+        property real pressStartX: 0
+        property real pressStartY: 0
+        property bool dragActivated: false
+
+        onPressed: function(mouse) {
+            if (!root.editMode) return
+            var pt = mapToItem(null, mouse.x, mouse.y)
+            pressStartX = pt.x
+            pressStartY = pt.y
+            dragActivated = false
+        }
+
+        onPositionChanged: function(mouse) {
+            if (!root.editMode || !pressed) return
+            var pt = mapToItem(null, mouse.x, mouse.y)
+            var dx = pt.x - pressStartX
+            var dy = pt.y - pressStartY
+            if (!dragActivated) {
+                if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
+                    dragActivated = true
+                    root.isDragging = true
+                    root.tileDragStarted(root.tileKey, pt.x, pt.y)
+                }
+            } else {
+                root.tileDragMoved(root.tileKey, pt.x, pt.y)
+            }
+        }
+
+        onReleased: function(mouse) {
+            if (root.editMode) {
+                if (dragActivated) {
+                    var pt = mapToItem(null, mouse.x, mouse.y)
+                    dragActivated = false
+                    root.isDragging = false
+                    root.tileDragEnded(root.tileKey, pt.x, pt.y)
+                }
                 return
             }
-            if (root.isCompactShape) {
+        }
+
+        onCanceled: {
+            if (dragActivated) {
+                dragActivated = false
+                root.isDragging = false
+                root.tileDragEnded(root.tileKey, -1, -1)
+            }
+        }
+
+        onClicked: function(mouse) {
+            if (root.editMode) return
+            if (mouse.button === Qt.RightButton) {
                 if (root.hasMenu) {
                     root.menuClicked()
                 } else {
                     root.toggled(!root.checked)
                 }
-            } else {
-                root.toggled(!root.checked)
+                return
             }
+            root.toggled(!root.checked)
         }
     }
 }

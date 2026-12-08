@@ -15,13 +15,14 @@ Rectangle {
     property var devicesModel: []
     property bool isScanning: false
 
-    readonly property color accentColor: (Kirigami.Theme.highlightColor !== undefined && Kirigami.Theme.highlightColor.a > 0) ? Kirigami.Theme.highlightColor : "#3584e4"
-    readonly property color accentTextColor: (Kirigami.Theme.highlightedTextColor !== undefined && Kirigami.Theme.highlightedTextColor.a > 0) ? Kirigami.Theme.highlightedTextColor : "#ffffff"
+    property color accentColor: (Kirigami.Theme.highlightColor !== undefined && Kirigami.Theme.highlightColor.a > 0) ? Kirigami.Theme.highlightColor : "#3584e4"
+    property color accentTextColor: (Kirigami.Theme.highlightedTextColor !== undefined && Kirigami.Theme.highlightedTextColor.a > 0) ? Kirigami.Theme.highlightedTextColor : "#ffffff"
 
     signal backClicked()
     signal toggleBt(bool enabled)
     signal toggleConnectDevice(string mac, bool currentlyConnected)
     signal pairClicked(string mac)
+    signal unpairClicked(string mac)
     signal openSettingsClicked()
     signal scanClicked()
 
@@ -108,9 +109,9 @@ Rectangle {
                 height: 52
                 radius: 14
                 color: modelData.connected ? (root.isDarkTheme ? Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.22) : Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.12))
-                                           : (itemMouse.containsMouse ? (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(0, 0, 0, 0.06)) : "transparent")
-                border.color: modelData.connected ? root.accentColor : "transparent"
-                border.width: modelData.connected ? 1 : 0
+                                           : (itemMouse.containsMouse ? (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(0, 0, 0, 0.06)) : (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.03)))
+                border.color: modelData.connected ? root.accentColor : (root.isDarkTheme ? Qt.rgba(255, 255, 255, 0.08) : Qt.rgba(0, 0, 0, 0.08))
+                border.width: 1
 
                 // 1. Left Device Icon
                 Kirigami.Icon {
@@ -132,40 +133,75 @@ Rectangle {
                     color: modelData.connected ? root.accentColor : (root.isDarkTheme ? "#ffffff" : "#1a1a1a")
                 }
 
-                // 2. Right Action Button (Connect / Disconnect / Pair) - locked rigidly to parent.right
-                Rectangle {
-                    id: devActionBtn
+                // 2. Right Action Buttons (Connect / Disconnect / Pair + Unpair)
+                Row {
+                    id: devActionsRow
                     anchors.right: parent.right
                     anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 80
-                    height: 28
-                    radius: 14
-                    color: btnMouse.containsMouse ? (modelData.connected ? "#e74c3c" : root.accentColor)
-                                                  : (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.08))
+                    spacing: 6
 
-                    Text {
-                        anchors.centerIn: parent
-                        text: modelData.connected ? "Disconnect" : (modelData.paired ? "Connect" : "Pair")
-                        font.pixelSize: 11
-                        font.weight: Font.Medium
-                        color: btnMouse.containsMouse ? root.accentTextColor : (root.isDarkTheme ? "#ffffff" : "#1a1a1a")
+                    Rectangle {
+                        id: devActionBtn
+                        width: 78
+                        height: 28
+                        radius: 14
+                        color: btnMouse.containsMouse ? (modelData.connected ? "#e74c3c" : root.accentColor)
+                                                      : (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.08))
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: modelData.connected ? "Disconnect" : (modelData.paired ? "Connect" : "Pair")
+                            font.pixelSize: 11
+                            font.weight: Font.Medium
+                            color: btnMouse.containsMouse ? root.accentTextColor : (root.isDarkTheme ? "#ffffff" : "#1a1a1a")
+                        }
+
+                        MouseArea {
+                            id: btnMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.handleDeviceClick(modelData.mac, modelData.connected, modelData.paired)
+                        }
                     }
 
-                    MouseArea {
-                        id: btnMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.handleDeviceClick(modelData.mac, modelData.connected, modelData.paired)
+                    Rectangle {
+                        id: unpairBtn
+                        visible: !!modelData.paired
+                        width: 28
+                        height: 28
+                        radius: 14
+                        color: unpairMouse.containsMouse ? "#e74c3c" : (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(0, 0, 0, 0.06))
+
+                        Kirigami.Icon {
+                            anchors.centerIn: parent
+                            width: 14
+                            height: 14
+                            source: "list-remove-symbolic"
+                            isMask: true
+                            color: unpairMouse.containsMouse ? "#ffffff" : (root.isDarkTheme ? "#dddddd" : "#333333")
+                        }
+
+                        MouseArea {
+                            id: unpairMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.unpairClicked(modelData.mac)
+                        }
+
+                        ToolTip.visible: unpairMouse.containsMouse
+                        ToolTip.delay: 300
+                        ToolTip.text: i18n("Unpair device")
                     }
                 }
 
-                // 3. Middle Text Column: bound between devIcon and devActionBtn with explicit elide
+                // 3. Middle Text Column: bound between devIcon and devActionsRow with explicit elide
                 Column {
                     anchors.left: devIcon.right
                     anchors.leftMargin: 12
-                    anchors.right: devActionBtn.left
+                    anchors.right: devActionsRow.left
                     anchors.rightMargin: 10
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 2
@@ -226,7 +262,7 @@ Rectangle {
                 MouseArea {
                     id: itemMouse
                     anchors.fill: parent
-                    anchors.rightMargin: 94
+                    anchors.rightMargin: modelData.paired ? 126 : 94
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: root.handleDeviceClick(modelData.mac, modelData.connected, modelData.paired)
@@ -251,6 +287,14 @@ Rectangle {
 
             Button {
                 Layout.fillWidth: true
+                text: root.isScanning ? "Scanning..." : "Scan Devices"
+                icon.name: "view-refresh-symbolic"
+                enabled: root.btEnabled && !root.isScanning
+                onClicked: root.scanClicked()
+            }
+
+            Button {
+                Layout.fillWidth: true
                 text: "Pair New Device"
                 icon.name: "list-add-symbolic"
                 enabled: root.btEnabled
@@ -258,6 +302,4 @@ Rectangle {
             }
         }
     }
-
-    Component.onCompleted: root.scanClicked()
 }

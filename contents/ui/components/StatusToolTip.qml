@@ -67,14 +67,18 @@ PlasmaCore.Dialog {
                 spacing: 9
 
                 Kirigami.Icon {
+                    readonly property bool allowMask: root.iconName.indexOf("localsend") === -1 && root.iconName !== "kdeconnect"
                     visible: Boolean(root.iconName && root.iconName !== "")
                     source: root.iconName
                     fallback: root.iconFallback
                     Layout.preferredWidth: 18
                     Layout.preferredHeight: 18
                     Layout.alignment: Qt.AlignVCenter
-                    isMask: true
-                    color: root.iconColor
+                    isMask: allowMask
+                    color: allowMask ? root.iconColor : "transparent"
+                    Kirigami.Theme.inherit: allowMask
+                    Kirigami.Theme.colorSet: Kirigami.Theme.Window
+                    Kirigami.Theme.textColor: root.iconColor
                 }
 
                 ColumnLayout {

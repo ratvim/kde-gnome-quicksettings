@@ -3,7 +3,7 @@
 [![KDE Plasma](https://img.shields.io/badge/KDE%20Plasma-6.0%2B-blue.svg)](https://kde.org/plasma-desktop/)
 [![Qt](https://img.shields.io/badge/Qt-6-41CD52.svg)](https://www.qt.io/)
 [![Platform](https://img.shields.io/badge/Display%20Server-Wayland%20%7C%20X11-orange.svg)]()
-[![Release](https://img.shields.io/badge/Release-v1.2.2-success.svg)]()
+[![Release](https://img.shields.io/badge/Release-v1.3.0-success.svg)]()
 [![License](https://img.shields.io/badge/License-GPL--3.0-lightgrey.svg)](LICENSE)
 [![Donate](https://img.shields.io/badge/Donate-PayPal-00457C.svg)](https://paypal.me/VimleshRaturi)
 
@@ -11,7 +11,23 @@ A modern, pixel-perfect GNOME 43+ style **Quick Settings Control Center** applet
 
 ---
 
-## 🚀 What's New in v1.2.2
+## 🚀 What's New in v1.3.0
+
+- ✨ **In-Popup Edit Mode (Drag-and-Drop + Per-Tile Resizing)**:
+  - Reorder quick setting toggles directly inside the drawer via drag-and-drop.
+  - Toggle individual tiles between **Full Size** (capsule pill) and **Half Size** (compact cylinder) (`tileShapes`).
+- 🎨 **Custom Accent Color Schemes**:
+  - Pick System Highlight or custom color palettes directly from Widget Settings (`accentColorScheme`).
+- 📡 **Hotspot Connected Clients List (`HotspotView.qml`)**:
+  - View live connected client devices (name, IP, MAC) and jump straight to KDE Hotspot settings.
+- 🔵 **Bluetooth Pair / Connect / Unpair & Symbolic Icons (`BluetoothView.qml`)**:
+  - Full Pair, Connect, Disconnect, and Unpair device controls with active scanning and clean symbolic icons.
+- 📤 **LocalSend Flatpak & Direct File Staging (`LocalSendView.qml`)**:
+  - Flatpak LocalSend detection, staged multi-file summary card, target peer selection, and Night Light KWin synchronization fixes.
+
+---
+
+## 🚀 Previous Release Highlights (v1.2.2)
 
 - 📱 **Dual Independent Toggles for Both KDE Connect & Send Local (LocalSend)**:
   - Both **KDE Connect** (phone sync, battery %, SMS, remote ring, SFTP) and **Send Local** (LocalSend high-speed local network file transfer) now coexist simultaneously as distinct, independent toggles in the Quick Settings grid and panel capsule.

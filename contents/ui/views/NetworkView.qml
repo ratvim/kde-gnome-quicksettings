@@ -16,12 +16,13 @@ Rectangle {
     property string activeSsid: ""
     property var networksModel: []
 
-    readonly property color accentColor: (Kirigami.Theme.highlightColor !== undefined && Kirigami.Theme.highlightColor.a > 0) ? Kirigami.Theme.highlightColor : "#3584e4"
-    readonly property color accentTextColor: (Kirigami.Theme.highlightedTextColor !== undefined && Kirigami.Theme.highlightedTextColor.a > 0) ? Kirigami.Theme.highlightedTextColor : "#ffffff"
+    property color accentColor: (Kirigami.Theme.highlightColor !== undefined && Kirigami.Theme.highlightColor.a > 0) ? Kirigami.Theme.highlightColor : "#3584e4"
+    property color accentTextColor: (Kirigami.Theme.highlightedTextColor !== undefined && Kirigami.Theme.highlightedTextColor.a > 0) ? Kirigami.Theme.highlightedTextColor : "#ffffff"
 
     signal backClicked()
     signal toggleWifi(bool enabled)
     signal connectToSsid(string ssid)
+    signal disconnectClicked(string ssid)
     signal refreshClicked()
 
     color: "transparent"
@@ -97,9 +98,9 @@ Rectangle {
                 height: 52
                 radius: 14
                 color: modelData.active ? (root.isDarkTheme ? Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.22) : Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.12))
-                                       : (itemMouse.containsMouse ? (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(0, 0, 0, 0.06)) : "transparent")
-                border.color: modelData.active ? root.accentColor : "transparent"
-                border.width: modelData.active ? 1 : 0
+                                       : (itemMouse.containsMouse ? (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(0, 0, 0, 0.06)) : (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.03)))
+                border.color: modelData.active ? root.accentColor : (root.isDarkTheme ? Qt.rgba(255, 255, 255, 0.08) : Qt.rgba(0, 0, 0, 0.08))
+                border.width: 1
 
                 // 1. Left Network Signal Icon
                 Kirigami.Icon {
@@ -127,7 +128,7 @@ Rectangle {
                     anchors.right: parent.right
                     anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 72
+                    width: 78
                     height: 28
 
                     // Inactive Network: Connect Pill Button
@@ -154,15 +155,28 @@ Rectangle {
                         }
                     }
 
-                    // Active Network: Checkmark Indicator centered in action container
-                    Kirigami.Icon {
-                        anchors.centerIn: parent
+                    // Active Network: Disconnect Pill Button
+                    Rectangle {
+                        anchors.fill: parent
                         visible: modelData.active
-                        width: 18
-                        height: 18
-                        source: "emblem-ok-symbolic"
-                        isMask: true
-                        color: root.accentColor
+                        radius: 14
+                        color: discMouse.containsMouse ? "#e74c3c" : (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(0, 0, 0, 0.08))
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "Disconnect"
+                            font.pixelSize: 11
+                            font.weight: Font.Medium
+                            color: discMouse.containsMouse ? "#ffffff" : (root.isDarkTheme ? "#ffffff" : "#1a1a1a")
+                        }
+
+                        MouseArea {
+                            id: discMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.disconnectClicked(modelData.ssid)
+                        }
                     }
                 }
 
@@ -196,7 +210,7 @@ Rectangle {
                 MouseArea {
                     id: itemMouse
                     anchors.fill: parent
-                    anchors.rightMargin: 86
+                    anchors.rightMargin: 92
                     hoverEnabled: true
                     cursorShape: modelData.active ? Qt.ArrowCursor : Qt.PointingHandCursor
                     onClicked: {

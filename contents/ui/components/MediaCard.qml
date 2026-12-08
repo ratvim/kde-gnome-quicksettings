@@ -52,7 +52,7 @@ Rectangle {
             Image {
                 id: albumImg
                 anchors.fill: parent
-                source: root.albumArt
+                source: (root.albumArt && root.albumArt !== "") ? root.albumArt : undefined
                 fillMode: Image.PreserveAspectCrop
                 visible: root.albumArt !== ""
             }

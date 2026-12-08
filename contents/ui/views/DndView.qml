@@ -25,7 +25,8 @@ Rectangle {
     signal toggleDnd(bool enabled)
     signal selectOption(string mode)
 
-    readonly property color accentColor: (Kirigami.Theme.highlightColor !== undefined && Kirigami.Theme.highlightColor.a > 0) ? Kirigami.Theme.highlightColor : "#3584e4"
+    property color accentColor: (Kirigami.Theme.highlightColor !== undefined && Kirigami.Theme.highlightColor.a > 0) ? Kirigami.Theme.highlightColor : "#3584e4"
+    property color accentTextColor: (Kirigami.Theme.highlightedTextColor !== undefined && Kirigami.Theme.highlightedTextColor.a > 0) ? Kirigami.Theme.highlightedTextColor : "#ffffff"
 
     color: "transparent"
 
@@ -161,7 +162,7 @@ Rectangle {
             wrapMode: Text.WordWrap
         }
 
-        // 4. Section Title when Enabled
+        // 4. Section Title
         Text {
             Layout.fillWidth: true
             Layout.topMargin: 2
@@ -169,19 +170,16 @@ Rectangle {
             font.pixelSize: 11
             font.weight: Font.Bold
             color: root.accentColor
-            visible: root.dndEnabled
         }
 
-        // 5. Options List (when DND is enabled)
+        // 5. Options List (always visible so user can pick and activate any option directly)
         ListView {
             id: optionsList
             Layout.fillWidth: true
-            Layout.fillHeight: visible
-            Layout.preferredHeight: visible ? -1 : 0
+            Layout.fillHeight: true
             clip: true
             spacing: 6
-            visible: root.dndEnabled
-            model: root.dndEnabled ? root.dndOptions : []
+            model: root.dndOptions
 
             delegate: Rectangle {
                 id: optionCard
@@ -192,8 +190,8 @@ Rectangle {
                 readonly property bool isSelected: root.dndEnabled && (root.dndMode === modelData.key)
 
                 color: isSelected ? (root.isDarkTheme ? Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.22) : Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.12))
-                                   : (optMouse.containsMouse ? (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(0, 0, 0, 0.06)) : (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.04) : Qt.rgba(0, 0, 0, 0.03)))
-                border.color: isSelected ? root.accentColor : (root.isDarkTheme ? Qt.rgba(255, 255, 255, 0.06) : Qt.rgba(0, 0, 0, 0.06))
+                                   : (optMouse.containsMouse ? (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.09) : Qt.rgba(0, 0, 0, 0.06)) : (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.03)))
+                border.color: isSelected ? root.accentColor : (root.isDarkTheme ? Qt.rgba(255, 255, 255, 0.08) : Qt.rgba(0, 0, 0, 0.08))
                 border.width: 1
 
                 Behavior on color {
@@ -232,7 +230,7 @@ Rectangle {
                         height: 12
                         source: "emblem-ok-symbolic"
                         isMask: true
-                        color: "#ffffff"
+                        color: root.accentTextColor
                         visible: optionCard.isSelected
                     }
                 }
@@ -276,53 +274,6 @@ Rectangle {
             }
         }
 
-        // 6. Inactive State Card (when DND is OFF)
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.fillHeight: visible
-            Layout.preferredHeight: visible ? -1 : 0
-            visible: !root.dndEnabled
-            color: root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.04) : Qt.rgba(0, 0, 0, 0.02)
-            radius: 14
-            border.color: root.isDarkTheme ? Qt.rgba(255, 255, 255, 0.06) : Qt.rgba(0, 0, 0, 0.06)
-            border.width: 1
-
-            ColumnLayout {
-                anchors.centerIn: parent
-                spacing: 8
-
-                Kirigami.Icon {
-                    Layout.alignment: Qt.AlignHCenter
-                    width: 36
-                    height: 36
-                    source: "notifications-symbolic"
-                    isMask: true
-                    color: root.isDarkTheme ? "#ffffff" : "#1a1a1a"
-                    opacity: 0.35
-                }
-
-                Text {
-                    Layout.alignment: Qt.AlignHCenter
-                    text: "Notifications Allowed"
-                    font.pixelSize: 13
-                    font.weight: Font.DemiBold
-                    color: root.isDarkTheme ? "#ffffff" : "#1a1a1a"
-                    opacity: 0.8
-                }
-
-                Text {
-                    Layout.alignment: Qt.AlignHCenter
-                    text: "Flip the switch above to silence notifications and sounds."
-                    font.pixelSize: 11
-                    color: root.isDarkTheme ? "#9aa0a6" : "#606770"
-                }
-            }
-
-            MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.toggleDnd(true)
-            }
-        }
+        // 6. Inactive State Hint removed — options stay visible above for 1-click activation
     }
 }

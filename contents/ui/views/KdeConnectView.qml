@@ -19,14 +19,14 @@ Rectangle {
     property var devicesModel: []
     property var backend: null
 
-    readonly property color accentColor: (Kirigami.Theme.highlightColor !== undefined && Kirigami.Theme.highlightColor.a > 0) ? Kirigami.Theme.highlightColor : "#3584e4"
-    readonly property color accentTextColor: (Kirigami.Theme.highlightedTextColor !== undefined && Kirigami.Theme.highlightedTextColor.a > 0) ? Kirigami.Theme.highlightedTextColor : "#ffffff"
+    property color accentColor: (Kirigami.Theme.highlightColor !== undefined && Kirigami.Theme.highlightColor.a > 0) ? Kirigami.Theme.highlightColor : "#3584e4"
+    property color accentTextColor: (Kirigami.Theme.highlightedTextColor !== undefined && Kirigami.Theme.highlightedTextColor.a > 0) ? Kirigami.Theme.highlightedTextColor : "#ffffff"
 
     signal backClicked()
     signal refreshClicked()
     signal ringClicked(string devId)
     signal pingClicked(string devId)
-    signal shareClicked(string devId)
+    signal shareClicked(string devId, string devName)
     signal smsClicked()
     signal browseClicked(string devId)
     signal pairClicked(string devId)
@@ -114,31 +114,6 @@ Rectangle {
                     easing.type: Easing.OutCubic
                 }
             }
-
-            // Settings Button
-            Rectangle {
-                Layout.preferredWidth: 32
-                Layout.preferredHeight: 32
-                radius: 16
-                color: settingsMouse.containsMouse ? (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.15) : Qt.rgba(0, 0, 0, 0.1)) : "transparent"
-
-                Kirigami.Icon {
-                    anchors.centerIn: parent
-                    width: 16
-                    height: 16
-                    source: "settings-configure-symbolic"
-                    isMask: true
-                    color: root.isDarkTheme ? "#ffffff" : "#1a1a1a"
-                }
-
-                MouseArea {
-                    id: settingsMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.openSettingsClicked()
-                }
-            }
         }
 
         // Divider
@@ -163,10 +138,10 @@ Rectangle {
                 width: listView.width
                 implicitHeight: cardCol.implicitHeight + 20
                 radius: 14
-                color: modelData.paired ? (root.isDarkTheme ? Qt.rgba(53/255, 132/255, 228/255, 0.18) : Qt.rgba(53/255, 132/255, 228/255, 0.10))
-                                       : (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.04))
-                border.color: modelData.paired ? (root.isDarkTheme ? Qt.rgba(53/255, 132/255, 228/255, 0.5) : Qt.rgba(53/255, 132/255, 228/255, 0.3))
-                                              : (root.isDarkTheme ? Qt.rgba(255, 255, 255, 0.06) : Qt.rgba(0, 0, 0, 0.06))
+                color: modelData.paired ? (root.isDarkTheme ? Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.20) : Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.12))
+                                       : (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.05) : Qt.rgba(0, 0, 0, 0.03))
+                border.color: modelData.paired ? root.accentColor
+                                              : (root.isDarkTheme ? Qt.rgba(255, 255, 255, 0.08) : Qt.rgba(0, 0, 0, 0.08))
                 border.width: 1
 
                 ColumnLayout {
@@ -359,7 +334,7 @@ Rectangle {
                                     }
 
                                     Text {
-                                        text: i18n("Share")
+                                        text: i18n("Send File")
                                         font.pixelSize: 11
                                         font.weight: Font.Medium
                                         color: root.isDarkTheme ? "#ffffff" : "#1a1a1a"
@@ -371,7 +346,7 @@ Rectangle {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.shareClicked(modelData.id)
+                                    onClicked: root.shareClicked(modelData.id, modelData.name || "")
                                 }
                             }
 
@@ -495,10 +470,10 @@ Rectangle {
                     Layout.alignment: Qt.AlignHCenter
                     implicitWidth: 48
                     implicitHeight: 48
-                    source: "kdeconnect-symbolic"
+                    source: "kdeconnect"
                     fallback: Qt.resolvedUrl("../../icons/kdeconnect-symbolic.svg")
-                    isMask: true
-                    color: root.isDarkTheme ? "#9aa0a6" : "#606770"
+                    isMask: false
+                    color: "transparent"
                 }
 
                 Text {
@@ -534,10 +509,10 @@ Rectangle {
                         Kirigami.Icon {
                             implicitWidth: 14
                             implicitHeight: 14
-                            source: "kdeconnect-symbolic"
+                            source: "kdeconnect"
                             fallback: Qt.resolvedUrl("../../icons/kdeconnect-symbolic.svg")
-                            isMask: true
-                            color: root.accentTextColor
+                            isMask: false
+                            color: "transparent"
                         }
 
                         Text {
@@ -575,10 +550,10 @@ Rectangle {
                 Kirigami.Icon {
                     implicitWidth: 16
                     implicitHeight: 16
-                    source: "kdeconnect-symbolic"
+                    source: "kdeconnect"
                     fallback: Qt.resolvedUrl("../../icons/kdeconnect-symbolic.svg")
-                    isMask: true
-                    color: root.isDarkTheme ? "#ffffff" : "#1a1a1a"
+                    isMask: false
+                    color: "transparent"
                 }
 
                 Text {

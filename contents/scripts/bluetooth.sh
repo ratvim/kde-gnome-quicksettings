@@ -165,8 +165,26 @@ list_devices() {
 }
 
 pair_device() {
-    # Open native KDE Plasma Bluetooth pairing dialog/settings
+    local mac="${2:-}"
+    if [[ -n "$mac" ]] && command -v bluetoothctl >/dev/null 2>&1; then
+        bluetoothctl trust "$mac" >/dev/null 2>&1 || true
+        if bluetoothctl --timeout 8 pair "$mac" >/dev/null 2>&1; then
+            bluetoothctl connect "$mac" >/dev/null 2>&1 || true
+            get_bt_status
+            return
+        fi
+    fi
+    # Fallback to native KDE Plasma Bluetooth pairing dialog/settings
     open_settings "$@"
+}
+
+unpair_device() {
+    local mac="${2:-}"
+    if [[ -n "$mac" ]] && command -v bluetoothctl >/dev/null 2>&1; then
+        bluetoothctl disconnect "$mac" >/dev/null 2>&1 || true
+        bluetoothctl remove "$mac" >/dev/null 2>&1 || true
+    fi
+    get_bt_status
 }
 
 open_settings() {
@@ -242,6 +260,9 @@ case "$CMD" in
     pair)
         pair_device "$@"
         ;;
+    unpair)
+        unpair_device "$@"
+        ;;
     disconnect)
         disconnect_device "$@"
         ;;
@@ -249,7 +270,7 @@ case "$CMD" in
         open_settings
         ;;
     *)
-        echo "Usage: $0 {status|toggle [on|off]|devices|scan|pair <mac>|connect <mac>|disconnect <mac>|open_settings}"
+        echo "Usage: $0 {status|toggle [on|off]|devices|scan|pair <mac>|unpair <mac>|connect <mac>|disconnect <mac>|open_settings}"
         exit 1
         ;;
 esac

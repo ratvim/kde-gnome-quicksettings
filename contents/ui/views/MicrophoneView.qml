@@ -14,7 +14,8 @@ Rectangle {
     property bool micMuted: false
     property var micApps: []
 
-    readonly property color accentColor: (Kirigami.Theme.highlightColor !== undefined && Kirigami.Theme.highlightColor.a > 0) ? Kirigami.Theme.highlightColor : "#3584e4"
+    property color accentColor: (Kirigami.Theme.highlightColor !== undefined && Kirigami.Theme.highlightColor.a > 0) ? Kirigami.Theme.highlightColor : "#3584e4"
+    property color accentTextColor: (Kirigami.Theme.highlightedTextColor !== undefined && Kirigami.Theme.highlightedTextColor.a > 0) ? Kirigami.Theme.highlightedTextColor : "#ffffff"
 
     signal backClicked()
     signal toggleMic()
@@ -112,9 +113,10 @@ Rectangle {
                 width: appsList.width
                 height: 56
                 radius: 14
-                color: itemMouse.containsMouse ? (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(0, 0, 0, 0.06))
-                                             : (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(0, 0, 0, 0.03))
-                border.color: root.isDarkTheme ? Qt.rgba(255, 255, 255, 0.08) : Qt.rgba(0, 0, 0, 0.08)
+                color: itemMouse.containsMouse
+                       ? (root.isDarkTheme ? Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.24) : Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.16))
+                       : (root.isDarkTheme ? Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.14) : Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.08))
+                border.color: root.accentColor
                 border.width: 1
 
                 // 1. Left App Icon Badge
@@ -199,13 +201,13 @@ Rectangle {
                             width: 6
                             height: 6
                             radius: 3
-                            color: "#2ec27e"
+                            color: root.accentColor
                         }
 
                         Text {
                             text: modelData.details || "Recording"
                             font.pixelSize: 11
-                            color: "#2ec27e"
+                            color: root.accentColor
                             elide: Text.ElideRight
                         }
                     }

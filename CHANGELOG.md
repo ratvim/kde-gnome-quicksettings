@@ -2,19 +2,25 @@
 
 All notable changes to the **GNOME Quick Settings** applet for KDE Plasma 6 are documented in this file.
 
-## [1.2.2] - 2026-11-21
+## [1.3.0] - 2026-12-08
 
 ### Added & Improved
-- **Dual Independent Toggles for Both KDE Connect & Send Local (LocalSend)**:
-  - Both **KDE Connect** and **Send Local** now coexist simultaneously as distinct, independent toggles in the Quick Settings grid and top panel capsule.
-  - **Independent Quick Settings Tiles**:
-    - **KDE Connect Tile**: Dedicated phone synchronization (notifications, battery %, ring phone, ping, SMS, and SFTP browsing).
-    - **Send Local Tile**: Dedicated LocalSend file transfer across LAN, tracking daemon status and active LAN peers.
-  - **Dedicated Sub-Views (`KdeConnectView.qml` & `LocalSendView.qml`)**:
-    - Separated into two distinct, focused sub-views: `activeView = "kdeconnect"` for KDE Connect devices and `activeView = "localsend"` for LocalSend transfer.
-    - `LocalSendView.qml` features a live socket status card (Port 53317), direct "Send Files / Media…" button (with native KDE `kdialog` multi-file selection), desktop app launcher, and nearby peer discovery.
-  - **Independent Visibility Settings**:
-    - Users can independently configure tile visibility and panel capsule icons for both KDE Connect and Send Local in the Plasma configuration dialog and widget settings drawer.
+- **In-Popup Edit Mode with Drag-and-Drop Reordering & Per-Tile Resizing (`FullRepresentation.qml`, `PillToggle.qml`)**:
+  - Added an inline Edit Mode directly inside the Quick Settings control center.
+  - Resize individual quick setting toggles between **Full Size** (`pill` capsule spanning 2 units) and **Half Size** (`circle` compact cylinder spanning 1 unit) saved per tile (`tileShapes`).
+  - Reorder quick setting tiles effortlessly via drag-and-drop right inside the drawer.
+- **Customizable Accent Color Schemes (`WidgetSettingsView.qml`, `main.qml`)**:
+  - Added an Accent Color Scheme picker supporting System Highlight or curated palettes (Blue, Teal, Green, Yellow, Orange, Red, Pink, Purple, Slate).
+- **Hotspot Connected Clients & Quick Setup (`HotspotView.qml`, `network.sh`)**:
+  - Displays a live list of connected Hotspot client devices (hostname, IP address, MAC address) with a direct KDE Hotspot configuration button.
+- **Enhanced Bluetooth Device Controls (`BluetoothView.qml`, `bluetooth.sh`)**:
+  - Added full Pair / Connect / Disconnect / Unpair actions per device alongside live scanning feedback.
+- **LocalSend Peer Transfer & Flatpak Support (`LocalSendView.qml`, `devices.sh`)**:
+  - Added Flatpak LocalSend detection, staged multi-file summary card, target peer selection, and improved daemon/socket status detection.
+
+### Fixed & Refined
+- **Symbolic Bluetooth Icons**: Replaced solid-masked Bluetooth SVGs with clean symbolic variants (`network-bluetooth-symbolic.svg`, `network-bluetooth-activated-symbolic.svg`).
+- **Night Light & Theme Synchronization**: Fixed Night Light toggle sync with KDE System Settings/KWin and cleaned up `ConfigAppearance.qml` and `DndView.qml`.
 
 ## [1.2.2] - 2026-11-21
 

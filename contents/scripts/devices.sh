@@ -835,22 +835,98 @@ open_send_file() {
     open_localsend
 }
 
+localsend_start_receive() {
+    nohup bash -c '
+        if command -v flatpak >/dev/null 2>&1 && flatpak info org.localsend.localsend_app >/dev/null 2>&1; then
+            flatpak run org.localsend.localsend_app --hidden >/dev/null 2>&1 &
+            exit 0
+        fi
+        if command -v localsend >/dev/null 2>&1; then
+            localsend --hidden >/dev/null 2>&1 &
+            exit 0
+        fi
+        if command -v localsend_app >/dev/null 2>&1; then
+            localsend_app --hidden >/dev/null 2>&1 &
+            exit 0
+        fi
+        if [ -f /var/lib/flatpak/exports/bin/org.localsend.localsend_app ]; then
+            /var/lib/flatpak/exports/bin/org.localsend.localsend_app --hidden >/dev/null 2>&1 &
+            exit 0
+        fi
+    ' >/dev/null 2>&1 &
+    echo '{"success": true, "action": "localsend_start_receive"}'
+}
+
+localsend_stop_receive() {
+    if command -v flatpak >/dev/null 2>&1; then
+        flatpak kill org.localsend.localsend_app >/dev/null 2>&1 || true
+    fi
+    pkill -x "localsend_app" >/dev/null 2>&1 || true
+    pkill -x "localsend" >/dev/null 2>&1 || true
+    echo '{"success": true, "action": "localsend_stop_receive"}'
+}
+
+localsend_toggle_receive() {
+    python3 -c '
+import os, sys, socket, subprocess
+is_running = False
+try:
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(0.15)
+    if s.connect_ex(("127.0.0.1", 53317)) == 0:
+        is_running = True
+    s.close()
+except Exception:
+    pass
+if not is_running:
+    try:
+        proc = subprocess.run(["flatpak", "ps", "--columns=application"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=0.8)
+        if proc.returncode == 0 and "org.localsend.localsend_app" in proc.stdout:
+            is_running = True
+    except Exception:
+        pass
+if is_running:
+    if subprocess.run(["which", "flatpak"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+        subprocess.run(["flatpak", "kill", "org.localsend.localsend_app"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["pkill", "-x", "localsend_app"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["pkill", "-x", "localsend"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    print("{\"success\": true, \"action\": \"localsend_toggle_receive\", \"running\": false}")
+else:
+    nohup_cmd = "flatpak run org.localsend.localsend_app --hidden >/dev/null 2>&1 &" if subprocess.run(["which", "flatpak"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0 else "localsend --hidden >/dev/null 2>&1 &"
+    subprocess.Popen(nohup_cmd, shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    print("{\"success\": true, \"action\": \"localsend_toggle_receive\", \"running\": true}")
+'
+}
+
 localsend_send_to_peer() {
-    local target_ip="${1:-}"
-    local target_port="${2:-53317}"
-    local target_name="${3:-Device}"
-    local target_file="${4:-}"
+    local target_ip=""
+    local target_port="53317"
+    local target_name="Device"
+    local target_file=""
+
+    if [[ "${1:-}" == "localsend_send_to_peer" ]]; then
+        target_ip="${2:-}"
+        target_port="${3:-53317}"
+        target_name="${4:-Device}"
+        target_file="${5:-}"
+    else
+        target_ip="${1:-}"
+        target_port="${2:-53317}"
+        target_name="${3:-Device}"
+        target_file="${4:-}"
+    fi
 
     if [[ -z "$target_file" ]]; then
         if command -v kdialog >/dev/null 2>&1; then
-            target_file=$(kdialog --getopenfilename --multiple --separate-output "$HOME" 2>/dev/null || true)
+            target_file=$(kdialog --title "Send File to $target_name" --ok-label "Send" --getopenfilename --multiple --separate-output "$HOME" 2>/dev/null || true)
         elif command -v zenity >/dev/null 2>&1; then
-            target_file=$(zenity --file-selection --multiple --separator=" " 2>/dev/null || true)
+            target_file=$(zenity --title="Send File to $target_name" --ok-label="Send" --file-selection --multiple --separator="|" 2>/dev/null || true)
         fi
     fi
 
     if [[ -z "$target_file" ]]; then
-        echo '{"success": false, "error": "No file selected"}'
+        echo '{"success": false, "error": "No file selected", "action": "localsend_send_to_peer", "canceled": true}'
+        localsend_start_receive >/dev/null 2>&1
         return 0
     fi
 
@@ -862,7 +938,8 @@ import urllib.error
 target_ip = sys.argv[1] if len(sys.argv) > 1 else ""
 target_port = int(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] else 53317
 target_name = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else target_ip
-file_paths = sys.argv[4].strip().split("\n") if len(sys.argv) > 4 else []
+raw_paths = sys.argv[4] if len(sys.argv) > 4 else ""
+file_paths = [p.strip() for p in raw_paths.replace("|", "\n").splitlines() if p.strip()]
 
 if not target_ip or not file_paths:
     sys.exit(0)
@@ -877,86 +954,141 @@ def notify(title, msg, icon="org.localsend.localsend_app"):
     except Exception:
         pass
 
-active_proto = "https"
-for proto in ["https", "http"]:
-    try:
-        url = f"{proto}://{target_ip}:{target_port}/api/localsend/v2/info"
-        req = urllib.request.Request(url, headers={"User-Agent": "KDE-Plasma-QuickSettings"})
-        with urllib.request.urlopen(req, context=ctx, timeout=2.0) as resp:
-            if resp.status == 200:
-                data = json.loads(resp.read().decode('utf-8'))
-                active_proto = data.get("protocol", proto)
-                break
-    except Exception:
-        continue
+try:
+    active_proto = "https"
+    for proto in ["https", "http"]:
+        try:
+            url = f"{proto}://{target_ip}:{target_port}/api/localsend/v2/info"
+            req = urllib.request.Request(url, headers={"User-Agent": "KDE-Plasma-QuickSettings"})
+            with urllib.request.urlopen(req, context=ctx, timeout=3.0) as resp:
+                if resp.status == 200:
+                    data = json.loads(resp.read().decode('utf-8'))
+                    active_proto = data.get("protocol", proto)
+                    break
+        except Exception:
+            continue
 
-for fp in file_paths:
-    fp = fp.strip()
-    if not fp or not os.path.isfile(fp):
-        continue
-    file_name = os.path.basename(fp)
-    file_size = os.path.getsize(fp)
-    mime_type, _ = mimetypes.guess_type(fp)
-    if not mime_type:
-        mime_type = "application/octet-stream"
+    valid_files = [fp for fp in file_paths if os.path.isfile(fp)]
+    if not valid_files:
+        notify("Transfer Error", "Selected file(s) do not exist.")
+        sys.exit(0)
 
-    file_id = str(uuid.uuid4())
-    notify("Sending File", f"Sending {file_name} to {target_name}...")
+    summary = os.path.basename(valid_files[0]) if len(valid_files) == 1 else f"{len(valid_files)} files"
+    notify("Sending File", f"Sending {summary} to {target_name}...")
 
-    prepare_payload = {
-        "info": {
-            "alias": socket.gethostname() or "KDE Plasma",
-            "version": "2.0",
-            "deviceModel": "Linux",
-            "deviceType": "desktop",
-            "fingerprint": "kde-plasma-" + str(uuid.uuid4())[:8],
-            "port": 53317,
-            "protocol": active_proto,
-            "download": False
-        },
-        "files": {
-            file_id: {
-                "id": file_id,
-                "fileName": file_name,
-                "size": file_size,
-                "fileType": mime_type,
-                "sha256": None
+    for fp in valid_files:
+        file_name = os.path.basename(fp)
+        file_size = os.path.getsize(fp)
+        mime_type, _ = mimetypes.guess_type(fp)
+        if not mime_type:
+            mime_type = "application/octet-stream"
+
+        file_id = str(uuid.uuid4())
+
+        prepare_payload = {
+            "info": {
+                "alias": socket.gethostname() or "KDE Plasma",
+                "version": "2.0",
+                "deviceModel": "Linux",
+                "deviceType": "desktop",
+                "fingerprint": "kde-plasma-" + str(uuid.uuid4())[:8],
+                "port": 53317,
+                "protocol": active_proto,
+                "download": False
+            },
+            "files": {
+                file_id: {
+                    "id": file_id,
+                    "fileName": file_name,
+                    "size": file_size,
+                    "fileType": mime_type
+                }
             }
         }
-    }
 
+        try:
+            url = f"{active_proto}://{target_ip}:{target_port}/api/localsend/v2/prepare-upload"
+            req = urllib.request.Request(url, data=json.dumps(prepare_payload).encode('utf-8'),
+                                         headers={"Content-Type": "application/json", "User-Agent": "KDE-Plasma-QuickSettings"})
+            with urllib.request.urlopen(req, context=ctx, timeout=90.0) as resp:
+                if resp.status != 200:
+                    notify("Transfer Declined", f"{target_name} declined {file_name}")
+                    continue
+                resp_data = json.loads(resp.read().decode('utf-8'))
+                session_id = resp_data.get("sessionId")
+                files_map = resp_data.get("files", {})
+                file_token = files_map.get(file_id)
+
+            token_param = f"&token={file_token}" if file_token else ""
+            upload_url = f"{active_proto}://{target_ip}:{target_port}/api/localsend/v2/upload?sessionId={session_id}&fileId={file_id}{token_param}"
+            with open(fp, "rb") as f:
+                file_bytes = f.read()
+            req = urllib.request.Request(upload_url, data=file_bytes, headers={
+                "Content-Type": "application/octet-stream",
+                "Content-Length": str(len(file_bytes)),
+                "User-Agent": "KDE-Plasma-QuickSettings"
+            })
+            with urllib.request.urlopen(req, context=ctx, timeout=180.0) as resp:
+                if resp.status == 200:
+                    notify("Transfer Complete", f"Successfully sent {file_name} to {target_name}.")
+                else:
+                    notify("Transfer Failed", f"Failed uploading {file_name}")
+        except Exception as e:
+            notify("Transfer Error", f"Could not transfer {file_name}: {str(e)}")
+finally:
+    # Always turn back to receive mode when sending finishes
     try:
-        url = f"{active_proto}://{target_ip}:{target_port}/api/localsend/v2/prepare-upload"
-        req = urllib.request.Request(url, data=json.dumps(prepare_payload).encode('utf-8'),
-                                     headers={"Content-Type": "application/json", "User-Agent": "KDE-Plasma-QuickSettings"})
-        with urllib.request.urlopen(req, context=ctx, timeout=60.0) as resp:
-            if resp.status != 200:
-                notify("Transfer Declined", f"{target_name} declined {file_name}")
-                continue
-            resp_data = json.loads(resp.read().decode('utf-8'))
-            session_id = resp_data.get("sessionId")
-            files_map = resp_data.get("files", {})
-            file_token = files_map.get(file_id)
-
-        token_param = f"&token={file_token}" if file_token else ""
-        upload_url = f"{active_proto}://{target_ip}:{target_port}/api/localsend/v2/upload?sessionId={session_id}&fileId={file_id}{token_param}"
-        with open(fp, "rb") as f:
-            file_bytes = f.read()
-        req = urllib.request.Request(upload_url, data=file_bytes, headers={
-            "Content-Type": "application/octet-stream",
-            "Content-Length": str(len(file_bytes)),
-            "User-Agent": "KDE-Plasma-QuickSettings"
-        })
-        with urllib.request.urlopen(req, context=ctx, timeout=120.0) as resp:
-            if resp.status == 200:
-                notify("Transfer Complete", f"Successfully sent {file_name} to {target_name}")
-            else:
-                notify("Transfer Failed", f"Failed uploading {file_name}")
-    except Exception as e:
-        notify("Transfer Error", f"Could not transfer {file_name}: {str(e)}")
+        if subprocess.run(["which", "flatpak"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+            subprocess.Popen(["flatpak", "run", "org.localsend.localsend_app", "--hidden"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            subprocess.Popen(["localsend", "--hidden"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
 
 PYEOF
     echo '{"success": true, "action": "localsend_send_to_peer"}'
+}
+
+localsend_browse_file() {
+    local chosen=""
+    if command -v kdialog >/dev/null 2>&1; then
+        chosen=$(kdialog --getopenfilename --multiple --separate-output "$HOME" 2>/dev/null || true)
+    elif command -v zenity >/dev/null 2>&1; then
+        chosen=$(zenity --file-selection --multiple --separator="|" 2>/dev/null || true)
+    fi
+
+    if [[ -z "$chosen" ]]; then
+        echo '{"success": false, "files": [], "canceled": true}'
+        return 0
+    fi
+
+    python3 - << 'PYEOF' "$chosen"
+import sys, json, os
+raw = sys.argv[1] if len(sys.argv) > 1 else ""
+lines = [l.strip() for l in raw.replace("|", "\n").splitlines() if l.strip()]
+files = []
+for p in lines:
+    if os.path.isfile(p):
+        sz = os.path.getsize(p)
+        if sz > 1024 * 1024:
+            sz_str = f"{sz / (1024 * 1024):.1f} MB"
+        elif sz > 1024:
+            sz_str = f"{sz / 1024:.1f} KB"
+        else:
+            sz_str = f"{sz} B"
+        files.append({
+            "path": p,
+            "name": os.path.basename(p),
+            "size": sz,
+            "sizeText": sz_str
+        })
+print(json.dumps({
+    "success": len(files) > 0,
+    "files": files,
+    "firstPath": files[0]["path"] if files else "",
+    "summary": files[0]["name"] if len(files) == 1 else f"{len(files)} files selected"
+}))
+PYEOF
 }
 
 localsend_send_file() {
@@ -980,17 +1112,12 @@ localsend_send_file() {
                 localsend $file_to_send >/dev/null 2>&1 &
                 exit 0
             fi
+            if [ -f /var/lib/flatpak/exports/bin/org.localsend.localsend_app ]; then
+                /var/lib/flatpak/exports/bin/org.localsend.localsend_app @@u $file_to_send @@ >/dev/null 2>&1 &
+                exit 0
+            fi
         fi
-
-        # Fallback: open LocalSend GUI
-        if command -v flatpak >/dev/null 2>&1 && flatpak info org.localsend.localsend_app >/dev/null 2>&1; then
-            flatpak run org.localsend.localsend_app >/dev/null 2>&1 &
-            exit 0
-        fi
-        if command -v localsend >/dev/null 2>&1; then
-            localsend >/dev/null 2>&1 &
-            exit 0
-        fi
+        exit 0
     ' >/dev/null 2>&1 &
     echo '{"success": true, "action": "localsend_send_file"}'
 }
@@ -1024,19 +1151,93 @@ ping_kdeconnect() {
 }
 
 share_kdeconnect() {
-    local id="${2:-}"
+    local id=""
+    local dev_name="Device"
     local file=""
-    if command -v kdialog >/dev/null 2>&1; then
-        file=$(kdialog --getopenfilename "$HOME" "All Files (*)" 2>/dev/null || true)
-    elif command -v zenity >/dev/null 2>&1; then
-        file=$(zenity --file-selection 2>/dev/null || true)
+
+    if [[ "${1:-}" == "kdeconnect_share" ]]; then
+        id="${2:-}"
+        dev_name="${3:-Device}"
+        file="${4:-}"
+    else
+        id="${1:-}"
+        dev_name="${2:-Device}"
+        file="${3:-}"
     fi
 
-    if [[ -n "$file" && -n "$id" ]] && command -v kdeconnect-cli >/dev/null 2>&1; then
-        kdeconnect-cli -d "$id" --share "$file" >/dev/null 2>&1 &
-        echo '{"success": true, "action": "share", "file": "'"$file"'"}'
+    if [[ -z "$id" ]]; then
+        echo '{"success": false, "error": "No device ID provided"}'
+        return 1
+    fi
+
+    if [[ -z "$file" ]]; then
+        if command -v kdialog >/dev/null 2>&1; then
+            file=$(kdialog --title "Send File to $dev_name" --ok-label "Send" --getopenfilename --multiple --separate-output "$HOME" 2>/dev/null || true)
+        elif command -v zenity >/dev/null 2>&1; then
+            file=$(zenity --title="Send File to $dev_name" --ok-label="Send" --file-selection --multiple --separator="|" 2>/dev/null || true)
+        fi
+    fi
+
+    if [[ -z "$file" ]]; then
+        echo '{"success": false, "error": "No file selected", "canceled": true}'
+        return 0
+    fi
+
+    local file_list=()
+    while IFS= read -r f; do
+        [[ -z "$f" ]] && continue
+        if [[ "$f" == *"|"* ]]; then
+            IFS='|' read -ra parts <<< "$f"
+            for p in "${parts[@]}"; do
+                [[ -f "$p" ]] && file_list+=("$p")
+            done
+        elif [[ -f "$f" ]]; then
+            file_list+=("$f")
+        fi
+    done <<< "$file"
+
+    if [[ ${#file_list[@]} -eq 0 ]]; then
+        echo '{"success": false, "error": "Selected file does not exist"}'
+        return 1
+    fi
+
+    local summary_text
+    summary_text=$(basename "${file_list[0]}")
+    if [[ ${#file_list[@]} -gt 1 ]]; then
+        summary_text="${#file_list[@]} files"
+    fi
+
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send -a "KDE Connect" -i "kdeconnect-tray-symbolic" "Sending File" "Sending $summary_text to $dev_name..."
+    fi
+
+    local sent_count=0
+    for fp in "${file_list[@]}"; do
+        if command -v kdeconnect-cli >/dev/null 2>&1; then
+            if kdeconnect-cli -d "$id" --share "$fp" >/dev/null 2>&1; then
+                ((sent_count++)) || true
+            fi
+        elif command -v qdbus6 >/dev/null 2>&1; then
+            if qdbus6 org.kde.kdeconnect "/modules/kdeconnect/devices/$id/share" org.kde.kdeconnect.device.share.shareUrl "file://$fp" >/dev/null 2>&1; then
+                ((sent_count++)) || true
+            fi
+        elif command -v qdbus >/dev/null 2>&1; then
+            if qdbus org.kde.kdeconnect "/modules/kdeconnect/devices/$id/share" org.kde.kdeconnect.device.share.shareUrl "file://$fp" >/dev/null 2>&1; then
+                ((sent_count++)) || true
+            fi
+        fi
+    done
+
+    if [[ $sent_count -gt 0 ]]; then
+        if command -v notify-send >/dev/null 2>&1; then
+            notify-send -a "KDE Connect" -i "kdeconnect-tray-symbolic" "File Sent" "Successfully sent $summary_text to $dev_name."
+        fi
+        echo "{\"success\": true, \"action\": \"share\", \"count\": $sent_count, \"device\": \"$dev_name\"}"
     else
-        echo '{"success": false}'
+        if command -v notify-send >/dev/null 2>&1; then
+            notify-send -a "KDE Connect" -i "dialog-error" "Transfer Failed" "Could not send $summary_text to $dev_name."
+        fi
+        echo '{"success": false, "error": "Transfer failed"}'
     fi
 }
 
@@ -1588,44 +1789,45 @@ except Exception:
     pass
 
 devices = []
-# Fast UDP multicast probe for nearby LocalSend peers (only when running)
-if is_running:
-    try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
-        sock.settimeout(0.25)
-        msg = json.dumps({
-            "alias": "KDE Plasma",
-            "version": "2.0",
-            "deviceModel": "Linux",
-            "deviceType": "desktop",
-            "fingerprint": "kde-plasma-quicksettings",
-            "port": 53317,
-            "protocol": "https",
-            "download": False,
-            "announcement": True,
-            "announce": True
-        }).encode('utf-8')
-        sock.sendto(msg, ("224.0.0.167", 53317))
-        while True:
-            try:
-                data, addr = sock.recvfrom(4096)
-                if addr[0] != local_ip and addr[0] != "127.0.0.1":
-                    parsed = json.loads(data.decode('utf-8', errors='ignore'))
-                    devices.append({
-                        "id": addr[0],
-                        "ip": addr[0],
-                        "name": parsed.get("alias", addr[0]),
-                        "deviceModel": parsed.get("deviceModel", "Unknown"),
-                        "deviceType": parsed.get("deviceType", "mobile"),
-                        "port": parsed.get("port", 53317),
-                        "protocol": parsed.get("protocol", "https")
-                    })
-            except (socket.timeout, Exception):
-                break
-        sock.close()
-    except Exception:
-        pass
+# Fast UDP multicast probe for nearby LocalSend peers
+try:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
+    sock.settimeout(0.35)
+    msg = json.dumps({
+        "alias": socket.gethostname() or "KDE Plasma",
+        "version": "2.0",
+        "deviceModel": "Linux",
+        "deviceType": "desktop",
+        "fingerprint": "kde-plasma-quicksettings",
+        "port": 53317,
+        "protocol": "https",
+        "download": False,
+        "announcement": True,
+        "announce": True
+    }).encode('utf-8')
+    sock.sendto(msg, ("224.0.0.167", 53317))
+    seen_ips = set()
+    while True:
+        try:
+            data, addr = sock.recvfrom(4096)
+            if addr[0] != local_ip and addr[0] != "127.0.0.1" and addr[0] not in seen_ips:
+                seen_ips.add(addr[0])
+                parsed = json.loads(data.decode('utf-8', errors='ignore'))
+                devices.append({
+                    "id": addr[0],
+                    "ip": addr[0],
+                    "name": parsed.get("alias", addr[0]),
+                    "deviceModel": parsed.get("deviceModel", "Nearby Device"),
+                    "deviceType": parsed.get("deviceType", "mobile"),
+                    "port": parsed.get("port", 53317),
+                    "protocol": parsed.get("protocol", "https")
+                })
+        except (socket.timeout, Exception):
+            break
+    sock.close()
+except Exception:
+    pass
 
 status_text = "Ready"
 if is_running:
@@ -1949,8 +2151,20 @@ case "$CMD" in
     open_localsend|send_file_open|open_send_file)
         open_localsend
         ;;
+    localsend_start_receive)
+        localsend_start_receive
+        ;;
+    localsend_stop_receive)
+        localsend_stop_receive
+        ;;
+    localsend_toggle_receive)
+        localsend_toggle_receive
+        ;;
     localsend_status|sendfile_status)
         get_localsend_status_json
+        ;;
+    localsend_browse_file)
+        localsend_browse_file
         ;;
     localsend_send_file|sendfile_share)
         localsend_send_file "${2:-}"

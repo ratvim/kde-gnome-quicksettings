@@ -121,6 +121,9 @@
     <entry name="toggleShape" type="String">
       <default>pill</default>
     </entry>
+    <entry name="tileShapes" type="String">
+      <default>{}</default>
+    </entry>
     <entry name="toggleRowsPerPage" type="Int">
       <default>4</default>
       <min>3</min>
@@ -161,6 +164,9 @@
     </entry>
     <entry name="panelBlurEnabled" type="Bool">
       <default>true</default>
+    </entry>
+    <entry name="accentColorScheme" type="String">
+      <default>system</default>
     </entry>
   </group>
 </kcfg>

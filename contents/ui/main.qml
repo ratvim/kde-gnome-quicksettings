@@ -152,6 +152,28 @@ PlasmoidItem {
     property string panelBackgroundMode: (typeof plasmoid !== "undefined" && plasmoid.configuration && plasmoid.configuration.panelBackgroundMode !== undefined) ? plasmoid.configuration.panelBackgroundMode : "follow_panel"
     property real customOpacity: (typeof plasmoid !== "undefined" && plasmoid.configuration && plasmoid.configuration.customOpacity !== undefined) ? plasmoid.configuration.customOpacity : 0.75
     property bool panelBlurEnabled: (typeof plasmoid !== "undefined" && plasmoid.configuration && plasmoid.configuration.panelBlurEnabled !== undefined) ? plasmoid.configuration.panelBlurEnabled : true
+    property string accentColorScheme: (typeof plasmoid !== "undefined" && plasmoid.configuration && plasmoid.configuration.accentColorScheme !== undefined && plasmoid.configuration.accentColorScheme !== "") ? plasmoid.configuration.accentColorScheme : "system"
+
+    readonly property color effectiveAccentColor: {
+        switch (accentColorScheme) {
+            case "blue": return Qt.color("#3584e4")
+            case "teal": return Qt.color("#0097a7")
+            case "green": return Qt.color("#2ec27e")
+            case "purple": return Qt.color("#9141ac")
+            case "orange": return Qt.color("#e66100")
+            case "red": return Qt.color("#e01b24")
+            case "pink": return Qt.color("#e91e63")
+            default:
+                return (Kirigami.Theme.highlightColor !== undefined && Kirigami.Theme.highlightColor.a > 0) ? Kirigami.Theme.highlightColor : Qt.color("#3584e4")
+        }
+    }
+
+    readonly property color effectiveAccentTextColor: {
+        if (accentColorScheme === "system") {
+            return (Kirigami.Theme.highlightedTextColor !== undefined && Kirigami.Theme.highlightedTextColor.a > 0) ? Kirigami.Theme.highlightedTextColor : Qt.color("#ffffff")
+        }
+        return Qt.color("#ffffff")
+    }
 
     // Panel Status Capsule Toggle Icons Visibility (persisted via KConfigXT)
     property bool panelShowWifi: (typeof plasmoid !== "undefined" && plasmoid.configuration && plasmoid.configuration.panelShowWifi !== undefined) ? plasmoid.configuration.panelShowWifi : ((typeof plasmoid !== "undefined" && plasmoid.configuration && plasmoid.configuration.showWifi !== undefined) ? plasmoid.configuration.showWifi : true)
@@ -184,7 +206,8 @@ PlasmoidItem {
     property bool tileShowSendLocal: (typeof plasmoid !== "undefined" && plasmoid.configuration && plasmoid.configuration.tileShowSendLocal !== undefined) ? plasmoid.configuration.tileShowSendLocal : true
     property string connectivityApp: (typeof plasmoid !== "undefined" && plasmoid.configuration && plasmoid.configuration.connectivityApp !== undefined) ? plasmoid.configuration.connectivityApp : "kdeconnect"
     property string tilesOrder: (typeof plasmoid !== "undefined" && plasmoid.configuration && plasmoid.configuration.tilesOrder !== undefined && plasmoid.configuration.tilesOrder.length > 0) ? plasmoid.configuration.tilesOrder : "wifi,bluetooth,location,mic,camera,kdeconnect,localsend,dark,night,airplane,dnd,hotspot,power"
-    property string toggleShape: (typeof plasmoid !== "undefined" && plasmoid.configuration && plasmoid.configuration.toggleShape !== undefined && plasmoid.configuration.toggleShape !== "") ? plasmoid.configuration.toggleShape : "pill"
+    property string toggleShape: (typeof plasmoid !== "undefined" && plasmoid.configuration && plasmoid.configuration.toggleShape !== undefined && plasmoid.configuration.toggleShape !== "") ? (plasmoid.configuration.toggleShape === "pill" ? "pill" : "circle") : "pill"
+    property string tileShapes: (typeof plasmoid !== "undefined" && plasmoid.configuration && plasmoid.configuration.tileShapes !== undefined && plasmoid.configuration.tileShapes !== "") ? plasmoid.configuration.tileShapes : "{}"
     property int toggleRowsPerPage: (typeof plasmoid !== "undefined" && plasmoid.configuration && plasmoid.configuration.toggleRowsPerPage !== undefined) ? Math.max(3, Math.min(8, plasmoid.configuration.toggleRowsPerPage)) : 4
 
     // Keep visibility properties synced when configuration changes
@@ -204,7 +227,8 @@ PlasmoidItem {
         function onTileShowKdeConnectChanged() { mainItem.tileShowKdeConnect = plasmoid.configuration.tileShowKdeConnect }
         function onTileShowSendLocalChanged() { mainItem.tileShowSendLocal = plasmoid.configuration.tileShowSendLocal }
         function onTilesOrderChanged() { mainItem.tilesOrder = plasmoid.configuration.tilesOrder }
-        function onToggleShapeChanged() { mainItem.toggleShape = plasmoid.configuration.toggleShape }
+        function onToggleShapeChanged() { mainItem.toggleShape = (plasmoid.configuration.toggleShape === "pill" ? "pill" : "circle") }
+        function onTileShapesChanged() { mainItem.tileShapes = (plasmoid.configuration.tileShapes && plasmoid.configuration.tileShapes !== "") ? plasmoid.configuration.tileShapes : "{}" }
         function onToggleRowsPerPageChanged() { mainItem.toggleRowsPerPage = Math.max(3, Math.min(8, plasmoid.configuration.toggleRowsPerPage)) }
 
         function onPanelShowWifiChanged() { mainItem.panelShowWifi = plasmoid.configuration.panelShowWifi }
@@ -224,6 +248,7 @@ PlasmoidItem {
         function onPanelBackgroundModeChanged() { mainItem.panelBackgroundMode = plasmoid.configuration.panelBackgroundMode }
         function onCustomOpacityChanged() { mainItem.customOpacity = plasmoid.configuration.customOpacity }
         function onPanelBlurEnabledChanged() { mainItem.panelBlurEnabled = plasmoid.configuration.panelBlurEnabled }
+        function onAccentColorSchemeChanged() { mainItem.accentColorScheme = (plasmoid.configuration.accentColorScheme && plasmoid.configuration.accentColorScheme !== "") ? plasmoid.configuration.accentColorScheme : "system" }
         function onDisplayAbmLevelChanged() { if (plasmoid.configuration.displayAbmLevel !== undefined) mainItem.displayAbmLevel = plasmoid.configuration.displayAbmLevel }
         function onDisplayColorProfileChanged() { if (plasmoid.configuration.displayColorProfile !== undefined) mainItem.displayColorProfile = plasmoid.configuration.displayColorProfile }
         function onDisplaySrgbIntensityChanged() { if (plasmoid.configuration.displaySrgbIntensity !== undefined) mainItem.displaySrgbIntensity = plasmoid.configuration.displaySrgbIntensity }
@@ -245,15 +270,15 @@ PlasmoidItem {
     // Dynamic Volume icon matching KDE Plasma System Tray
     readonly property string volumeIconName: {
         if (mainItem.isMuted || mainItem.volume === 0) {
-            return "audio-volume-muted"
+            return "audio-volume-muted-symbolic"
         }
         if (mainItem.volume > 66) {
-            return "audio-volume-high"
+            return "audio-volume-high-symbolic"
         }
         if (mainItem.volume > 33) {
-            return "audio-volume-medium"
+            return "audio-volume-medium-symbolic"
         }
-        return "audio-volume-low"
+        return "audio-volume-low-symbolic"
     }
 
     // Dynamic Bluetooth icon matching KDE Plasma System Tray
@@ -349,11 +374,14 @@ PlasmoidItem {
     property bool airplaneMode: false
     property bool dndEnabled: false
     property string dndMode: "until_off"
+    property string lastDndMode: "until_off"
     property string dndUntilText: ""
     property bool hotspotEnabled: false
     property string hotspotSsid: ""
     property string hotspotPassword: ""
+    property var hotspotClients: []
     property string powerProfile: "balanced"
+    property string lastSelectedPowerProfile: "power-saver"
     property bool powerSaverEnabled: powerProfile !== "balanced"
 
     // KDE Plasma native Notification Manager integration for real Do Not Disturb
@@ -398,9 +426,13 @@ PlasmoidItem {
     // LocalSend / Send Local
     property bool localsendInstalled: true
     property bool localsendRunning: false
+    property bool localsendIsSending: false
     property string localsendStatusText: "Ready"
     property string localsendLocalIp: ""
     property var localsendDevices: []
+    property var localsendStagedFiles: []
+    property string localsendStagedSummary: ""
+    property var localsendSelectedTarget: null
 
     // Executable DataEngine to run system scripts natively in Plasma 6
     Plasma5Support.DataSource {
@@ -433,10 +465,12 @@ PlasmoidItem {
                             mainItem.hotspotEnabled = !!net.hotspot.hotspot_enabled
                             if (net.hotspot.ssid) mainItem.hotspotSsid = net.hotspot.ssid
                             if (net.hotspot.password) mainItem.hotspotPassword = net.hotspot.password
+                            mainItem.hotspotClients = Array.isArray(net.hotspot.clients) ? net.hotspot.clients : []
                         } else if (net.hotspot_enabled !== undefined) {
                             mainItem.hotspotEnabled = !!net.hotspot_enabled
                             if (net.ssid) mainItem.hotspotSsid = net.ssid
                             if (net.password) mainItem.hotspotPassword = net.password
+                            mainItem.hotspotClients = Array.isArray(net.clients) ? net.clients : []
                         }
                         // Refresh wifi list immediately on state changes if expanded
                         if (mainItem.expanded && source.indexOf("status") === -1) {
@@ -519,6 +553,9 @@ PlasmoidItem {
                     }
                     if (bat.power_profile !== undefined) {
                         mainItem.powerProfile = bat.power_profile
+                        if (bat.power_profile && bat.power_profile !== "balanced") {
+                            mainItem.lastSelectedPowerProfile = bat.power_profile
+                        }
                     }
                     if (bat.night_light !== undefined) {
                         mainItem.nightLightEnabled = !!bat.night_light
@@ -543,6 +580,34 @@ PlasmoidItem {
                     mainItem.localsendStatusText = sf.status_text || "Ready"
                     mainItem.localsendLocalIp = sf.local_ip || ""
                     mainItem.localsendDevices = sf.devices || []
+
+                    // Send local should always turn to receive mode when not in use
+                    if (mainItem.localsendInstalled && !mainItem.localsendIsSending && !mainItem.localsendRunning) {
+                        mainItem.startLocalSendReceive()
+                    }
+                } else if (source.indexOf("localsend_toggle_receive") !== -1 || source.indexOf("localsend_start_receive") !== -1 || source.indexOf("localsend_stop_receive") !== -1) {
+                    try {
+                        var lsr = JSON.parse(stdout)
+                        if (lsr && typeof lsr.running === "boolean") {
+                            mainItem.localsendRunning = lsr.running
+                            mainItem.sendfileConnected = lsr.running
+                        }
+                    } catch(e) {}
+                    mainItem.refreshLocalSend()
+                } else if (source.indexOf("localsend_browse_file") !== -1) {
+                    try {
+                        var bf = JSON.parse(stdout)
+                        if (bf && bf.success && Array.isArray(bf.files) && bf.files.length > 0) {
+                            mainItem.localsendStagedFiles = bf.files
+                            mainItem.localsendStagedSummary = bf.summary || (bf.files.length + " file(s) selected")
+                        } else if (bf && bf.canceled) {
+                            // Canceled by user
+                        }
+                    } catch(e) {}
+                } else if (source.indexOf("localsend_send_to_peer") !== -1) {
+                    mainItem.localsendIsSending = false
+                    mainItem.startLocalSendReceive()
+                    mainItem.refreshLocalSend()
                 } else if (source.indexOf("kdeconnect_list") !== -1 || source.indexOf("kdeconnect_devices") !== -1 || source.indexOf("kdeconnect_refresh") !== -1) {
                     var kList = JSON.parse(stdout)
                     if (Array.isArray(kList)) {
@@ -669,6 +734,7 @@ PlasmoidItem {
 
     Component.onCompleted: {
         refreshAll()
+        startLocalSendReceive()
         pollTimer.start()
     }
 
@@ -690,6 +756,8 @@ PlasmoidItem {
                     executable.exec("bash '" + getScriptPath("devices.sh") + "' kdeconnect_list")
                 } else if (av === "localsend") {
                     executable.exec("bash '" + getScriptPath("devices.sh") + "' localsend_status")
+                } else if (av === "hotspot") {
+                    executable.exec("bash '" + getScriptPath("network.sh") + "' hotspot_status")
                 }
             }
         }
@@ -704,6 +772,10 @@ PlasmoidItem {
 
     function connectWifi(ssid) {
         executable.exec("bash '" + getScriptPath("network.sh") + "' connect '" + ssid + "'")
+    }
+
+    function disconnectWifi(ssid) {
+        executable.exec("bash '" + getScriptPath("network.sh") + "' disconnect '" + (ssid || "") + "'")
     }
 
     function refreshWifi() {
@@ -741,7 +813,20 @@ PlasmoidItem {
     }
 
     function pairBtDevice(mac) {
-        openBluetoothSettings()
+        if (mac) {
+            mainItem.btPairingMac = mac
+            executable.exec("bash '" + getScriptPath("bluetooth.sh") + "' pair '" + mac + "'")
+            btRefreshTimer.start()
+        } else {
+            openBluetoothSettings()
+        }
+    }
+
+    function unpairBtDevice(mac) {
+        if (mac) {
+            executable.exec("bash '" + getScriptPath("bluetooth.sh") + "' unpair '" + mac + "'")
+            btRefreshTimer.start()
+        }
     }
 
     function openBluetoothSettings() {
@@ -920,9 +1005,11 @@ PlasmoidItem {
             if (mode === "1h") {
                 targetDate.setHours(targetDate.getHours() + 1)
                 mainItem.dndMode = "1h"
+                mainItem.lastDndMode = "1h"
             } else if (mode === "4h") {
                 targetDate.setHours(targetDate.getHours() + 4)
                 mainItem.dndMode = "4h"
+                mainItem.lastDndMode = "4h"
             } else if (mode === "evening") {
                 if (targetDate.getHours() >= 18) {
                     targetDate.setDate(targetDate.getDate() + 1)
@@ -931,19 +1018,23 @@ PlasmoidItem {
                     targetDate.setHours(18, 0, 0, 0)
                 }
                 mainItem.dndMode = "evening"
+                mainItem.lastDndMode = "evening"
             } else if (mode === "tomorrow") {
                 targetDate.setDate(targetDate.getDate() + 1)
                 targetDate.setHours(7, 0, 0, 0)
                 mainItem.dndMode = "tomorrow"
+                mainItem.lastDndMode = "tomorrow"
             } else if (mode === "monday") {
                 var daysUntilMonday = ((1 + 7 - targetDate.getDay()) % 7) || 7
                 targetDate.setDate(targetDate.getDate() + daysUntilMonday)
                 targetDate.setHours(7, 0, 0, 0)
                 mainItem.dndMode = "monday"
+                mainItem.lastDndMode = "monday"
             } else {
                 // Until manually turned off (1 year in future)
                 targetDate.setFullYear(targetDate.getFullYear() + 1)
                 mainItem.dndMode = "until_off"
+                mainItem.lastDndMode = "until_off"
             }
 
             notifSettings.notificationsInhibitedUntil = targetDate
@@ -959,7 +1050,7 @@ PlasmoidItem {
             active = !mainItem.dndEnabled
         }
         if (active) {
-            setDndMode("until_off")
+            setDndMode(mainItem.lastDndMode || "until_off")
         } else {
             setDndMode("off")
         }
@@ -992,7 +1083,18 @@ PlasmoidItem {
 
     function setPowerProfile(profile) {
         mainItem.powerProfile = profile
+        if (profile && profile !== "balanced") {
+            mainItem.lastSelectedPowerProfile = profile
+        }
         executable.exec("bash '" + getScriptPath("power.sh") + "' set_profile '" + profile + "'")
+    }
+
+    function togglePowerProfile() {
+        if (mainItem.powerProfile === "balanced") {
+            setPowerProfile(mainItem.lastSelectedPowerProfile || "power-saver")
+        } else {
+            setPowerProfile("balanced")
+        }
     }
 
     function togglePowerSaver(active) {
@@ -1153,12 +1255,52 @@ PlasmoidItem {
     }
 
     function sendLocalSendToPeer(peerIp, peerPort, peerName, filePath) {
+        var ip = peerIp || (mainItem.localsendSelectedTarget ? mainItem.localsendSelectedTarget.ip : "")
+        var port = peerPort || (mainItem.localsendSelectedTarget ? mainItem.localsendSelectedTarget.port : 53317)
+        var name = peerName || (mainItem.localsendSelectedTarget ? mainItem.localsendSelectedTarget.name : "Device")
+        var file = filePath || ""
+        if (!file && mainItem.localsendStagedFiles && mainItem.localsendStagedFiles.length > 0) {
+            file = mainItem.localsendStagedFiles.map(function(f) { return f.path }).join("\n")
+        }
+        mainItem.localsendIsSending = true
+        executable.exec("bash '" + getScriptPath("devices.sh") + "' localsend_send_to_peer '" + ip + "' '" + port + "' '" + name + "' '" + file + "'")
+        clearLocalSendStagedFiles()
+        closePopup()
+    }
+
+    function sendDirectToPeer(peerIp, peerPort, peerName) {
         var ip = peerIp || ""
         var port = peerPort || 53317
-        var name = peerName || ""
-        var file = filePath || ""
-        executable.exec("bash '" + getScriptPath("devices.sh") + "' localsend_send_to_peer '" + ip + "' '" + port + "' '" + name + "' '" + file + "'")
+        var name = peerName || "Device"
+        mainItem.localsendIsSending = true
+        executable.exec("bash '" + getScriptPath("devices.sh") + "' localsend_send_to_peer '" + ip + "' '" + port + "' '" + name + "'")
         closePopup()
+    }
+
+    function sendLocalSendDirect() {
+        if (mainItem.localsendSelectedTarget && mainItem.localsendSelectedTarget.ip) {
+            var t = mainItem.localsendSelectedTarget
+            sendDirectToPeer(t.ip, t.port || 53317, t.name || t.alias || t.ip)
+            return true
+        }
+        if (mainItem.localsendDevices && mainItem.localsendDevices.length === 1) {
+            var d = mainItem.localsendDevices[0]
+            if (d && d.ip) {
+                sendDirectToPeer(d.ip, d.port || 53317, d.name || d.alias || d.ip)
+                return true
+            }
+        }
+        return false
+    }
+
+    function browseLocalSendFiles() {
+        executable.exec("bash '" + getScriptPath("devices.sh") + "' localsend_browse_file")
+    }
+
+    function clearLocalSendStagedFiles() {
+        mainItem.localsendStagedFiles = []
+        mainItem.localsendStagedSummary = ""
+        mainItem.localsendSelectedTarget = null
     }
 
     function sendLocalSendFile(filePath) {
@@ -1169,6 +1311,18 @@ PlasmoidItem {
 
     function refreshLocalSend() {
         executable.exec("bash '" + getScriptPath("devices.sh") + "' localsend_status")
+    }
+
+    function startLocalSendReceive() {
+        executable.exec("bash '" + getScriptPath("devices.sh") + "' localsend_start_receive")
+    }
+
+    function stopLocalSendReceive() {
+        executable.exec("bash '" + getScriptPath("devices.sh") + "' localsend_stop_receive")
+    }
+
+    function toggleLocalSendReceive() {
+        executable.exec("bash '" + getScriptPath("devices.sh") + "' localsend_toggle_receive")
     }
 
     function openSendFile() {
@@ -1211,11 +1365,34 @@ PlasmoidItem {
         }
     }
 
-    function shareKdeConnect(devId) {
+    function shareKdeConnect(devId, devName) {
         var id = devId || mainItem.kdeConnectId
-        if (id) {
-            executable.exec("bash '" + getScriptPath("devices.sh") + "' kdeconnect_share '" + id + "'")
+        var name = devName || ""
+        if (!name && mainItem.kdeConnectDevices && mainItem.kdeConnectDevices.length > 0) {
+            var matched = mainItem.kdeConnectDevices.find(function(d) { return d.id === id })
+            if (matched && matched.name) name = matched.name
         }
+        if (!name) name = mainItem.kdeConnectName || "Device"
+        if (id) {
+            executable.exec("bash '" + getScriptPath("devices.sh") + "' kdeconnect_share '" + id + "' '" + name + "'")
+            closePopup()
+        }
+    }
+
+    function sendKdeConnectFileDirect() {
+        var target = null
+        if (mainItem.kdeConnectDevices && mainItem.kdeConnectDevices.length > 0) {
+            target = mainItem.kdeConnectDevices.find(function(d) { return d.paired && d.reachable })
+        }
+        if (target && target.id) {
+            shareKdeConnect(target.id, target.name || "Device")
+            return true
+        }
+        if (mainItem.kdeConnectConnected && mainItem.kdeConnectId) {
+            shareKdeConnect(mainItem.kdeConnectId, mainItem.kdeConnectName || "Device")
+            return true
+        }
+        return false
     }
 
     function smsKdeConnect() {
@@ -1263,6 +1440,58 @@ PlasmoidItem {
             plasmoid.configuration.showVolumePercent = !mainItem.showVolumePercent
         } else {
             mainItem.showVolumePercent = !mainItem.showVolumePercent
+        }
+    }
+
+    function getTileShapesMap() {
+        var map = {}
+        var fallbackShape = (mainItem.toggleShape && mainItem.toggleShape !== "pill") ? "circle" : "pill"
+        try {
+            if (mainItem.tileShapes && mainItem.tileShapes.length > 0) {
+                var parsed = JSON.parse(mainItem.tileShapes)
+                if (parsed && typeof parsed === "object") {
+                    for (var k in parsed) {
+                        if (Object.prototype.hasOwnProperty.call(parsed, k)) {
+                            map[k] = (parsed[k] === "circle") ? "circle" : "pill"
+                        }
+                    }
+                }
+            }
+        } catch (e) {}
+        if (Object.keys(map).length === 0 && fallbackShape === "circle") {
+            map["_default"] = "circle"
+        }
+        return map
+    }
+
+    function getTileShape(key) {
+        var map = getTileShapesMap()
+        if (map[key] !== undefined) return map[key]
+        if (map["_default"] === "circle") return "circle"
+        return "pill"
+    }
+
+    function saveTilesLayout(orderArray, shapesMap) {
+        var cleanOrder = Array.isArray(orderArray) ? orderArray.join(",") : String(orderArray || "")
+        var cleanShapesObj = {}
+        if (shapesMap && typeof shapesMap === "object") {
+            for (var k in shapesMap) {
+                if (k !== "_default" && Object.prototype.hasOwnProperty.call(shapesMap, k)) {
+                    cleanShapesObj[k] = (shapesMap[k] === "circle") ? "circle" : "pill"
+                }
+            }
+        }
+        var cleanShapesJson = JSON.stringify(cleanShapesObj)
+        if (cleanOrder.length > 0) {
+            mainItem.tilesOrder = cleanOrder
+            if (typeof plasmoid !== "undefined" && plasmoid.configuration) {
+                plasmoid.configuration.tilesOrder = cleanOrder
+            }
+        }
+        mainItem.tileShapes = cleanShapesJson
+        if (typeof plasmoid !== "undefined" && plasmoid.configuration) {
+            plasmoid.configuration.tileShapes = cleanShapesJson
+            plasmoid.configuration.toggleShape = "pill"
         }
     }
 }

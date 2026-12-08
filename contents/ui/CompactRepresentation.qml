@@ -288,15 +288,15 @@ Item {
             return backend.volumeIconName
         }
         if (root.isMuted || root.volume === 0) {
-            return "audio-volume-muted"
+            return "audio-volume-muted-symbolic"
         }
         if (root.volume > 66) {
-            return "audio-volume-high"
+            return "audio-volume-high-symbolic"
         }
         if (root.volume > 33) {
-            return "audio-volume-medium"
+            return "audio-volume-medium-symbolic"
         }
-        return "audio-volume-low"
+        return "audio-volume-low-symbolic"
     }
 
     // Dynamic Bluetooth icon matching KDE Plasma System Tray
@@ -585,8 +585,8 @@ Item {
                     anchors.fill: parent
                     source: "org.localsend.localsend_app"
                     fallback: Qt.resolvedUrl("../icons/document-send-symbolic.svg")
-                    isMask: true
-                    color: root.activeIndicatorColor
+                    isMask: false
+                    color: "transparent"
                 }
 
                 MouseArea {
@@ -1061,7 +1061,7 @@ Item {
                     source: root.volumeIconName
                     fallback: root.isMuted ? Qt.resolvedUrl("../icons/audio-volume-muted-symbolic.svg") : Qt.resolvedUrl("../icons/audio-volume-high-symbolic.svg")
                     isMask: true
-                    color: root.isMuted ? root.inactiveIndicatorColor : root.activeIndicatorColor
+                    color: root.isMuted ? (root.isDarkTheme ? Qt.rgba(1, 1, 1, 0.70) : Qt.rgba(0, 0, 0, 0.65)) : root.activeIndicatorColor
                 }
 
                 MouseArea {
