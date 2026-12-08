@@ -5,11 +5,12 @@ set -euo pipefail
 CMD="${1:-battery}"
 
 get_qdbus() {
-    if command -v qdbus6 >/dev/null 2>&1; then
-        echo "qdbus6"
-    elif command -v qdbus >/dev/null 2>&1; then
-        echo "qdbus"
-    fi
+    for bin in qdbus6 qdbus-qt6 /usr/lib/qt6/bin/qdbus /usr/lib64/qt6/bin/qdbus qdbus; do
+        if command -v "$bin" >/dev/null 2>&1 || [ -x "$bin" ]; then
+            echo "$bin"
+            return 0
+        fi
+    done
 }
 
 get_power_profile() {
@@ -17,11 +18,12 @@ get_power_profile() {
     if command -v powerprofilesctl >/dev/null 2>&1; then
         profile=$(powerprofilesctl get 2>/dev/null || true)
     fi
-    if [[ -z "$profile" ]] && command -v qdbus6 >/dev/null 2>&1; then
-        profile=$(qdbus6 --system net.hadess.PowerProfiles /net/hadess/PowerProfiles org.freedesktop.DBus.Properties.Get net.hadess.PowerProfiles ActiveProfile 2>/dev/null || true)
-    fi
-    if [[ -z "$profile" ]] && command -v qdbus >/dev/null 2>&1; then
-        profile=$(qdbus --system net.hadess.PowerProfiles /net/hadess/PowerProfiles org.freedesktop.DBus.Properties.Get net.hadess.PowerProfiles ActiveProfile 2>/dev/null || true)
+    if [[ -z "$profile" ]]; then
+        local qcmd
+        qcmd=$(get_qdbus || true)
+        if [[ -n "$qcmd" ]]; then
+            profile=$($qcmd --system net.hadess.PowerProfiles /net/hadess/PowerProfiles org.freedesktop.DBus.Properties.Get net.hadess.PowerProfiles ActiveProfile 2>/dev/null || true)
+        fi
     fi
     if [[ -z "$profile" ]] && command -v busctl >/dev/null 2>&1; then
         local raw
@@ -45,11 +47,12 @@ set_power_profile() {
     if command -v powerprofilesctl >/dev/null 2>&1; then
         powerprofilesctl set "$target" 2>/dev/null && success="true" || true
     fi
-    if [[ "$success" != "true" ]] && command -v qdbus6 >/dev/null 2>&1; then
-        qdbus6 --system net.hadess.PowerProfiles /net/hadess/PowerProfiles org.freedesktop.DBus.Properties.Set net.hadess.PowerProfiles ActiveProfile "$target" 2>/dev/null && success="true" || true
-    fi
-    if [[ "$success" != "true" ]] && command -v qdbus >/dev/null 2>&1; then
-        qdbus --system net.hadess.PowerProfiles /net/hadess/PowerProfiles org.freedesktop.DBus.Properties.Set net.hadess.PowerProfiles ActiveProfile "$target" 2>/dev/null && success="true" || true
+    if [[ "$success" != "true" ]]; then
+        local qcmd
+        qcmd=$(get_qdbus || true)
+        if [[ -n "$qcmd" ]]; then
+            $qcmd --system net.hadess.PowerProfiles /net/hadess/PowerProfiles org.freedesktop.DBus.Properties.Set net.hadess.PowerProfiles ActiveProfile "$target" 2>/dev/null && success="true" || true
+        fi
     fi
     if [[ "$success" != "true" ]] && command -v busctl >/dev/null 2>&1; then
         busctl set-property net.hadess.PowerProfiles /net/hadess/PowerProfiles net.hadess.PowerProfiles ActiveProfile s "$target" 2>/dev/null && success="true" || true
@@ -320,12 +323,8 @@ toggle_nightlight() {
             $qcmd org.kde.KWin /org/kde/KWin/NightLight org.kde.KWin.NightLight.activateManual true 2>/dev/null || true
             local inhib
             inhib=$($qcmd org.kde.KWin /org/kde/KWin/NightLight org.kde.KWin.NightLight.inhibited 2>/dev/null || echo "")
-            if [[ "$inhib" == "true" ]]; then
-                if command -v qdbus6 >/dev/null 2>&1; then
-                    qdbus6 org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component.invokeShortcut "Toggle Night Color" >/dev/null 2>&1 || true
-                elif [[ -n "$qcmd" ]]; then
-                    $qcmd org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component.invokeShortcut "Toggle Night Color" >/dev/null 2>&1 || true
-                fi
+            if [[ "$inhib" == "true" && -n "$qcmd" ]]; then
+                $qcmd org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component.invokeShortcut "Toggle Night Color" >/dev/null 2>&1 || true
             fi
         fi
         if command -v kwriteconfig6 >/dev/null 2>&1; then

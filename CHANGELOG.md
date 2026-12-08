@@ -2,6 +2,15 @@
 
 All notable changes to the **GNOME Quick Settings** applet for KDE Plasma 6 are documented in this file.
 
+## [1.3.2] - 2026-12-08
+
+### Added & Improved
+- **Cross-Distro Compatibility & Tool Discovery (`power.sh`, `brightness.sh`, `devices.sh`, `network.sh`, `package.sh`, `install.sh`)**:
+  - Added multi-distro `qdbus` resolution supporting `qdbus-qt6` (Fedora/RHEL/openSUSE), `qdbus6`, `/usr/lib*/qt6/bin/qdbus`, and `qdbus` across Night Light, Power Profiles, Brightness, Do Not Disturb, AccountsService user profile, and KDE Connect actions.
+  - Replaced hardcoded `/usr/bin/kcmshell6` path check in `network.sh` with `PATH` lookup (`shutil.which`) for NixOS and non-standard prefixes.
+  - Updated `package.sh` and `install.sh` to auto-detect Qt6 `moc` across Debian/Kubuntu (`/usr/lib/qt6/libexec/moc`, multiarch), Fedora/openSUSE (`/usr/lib64/qt6/moc`, `/usr/libexec/qt6/moc`), and Arch (`/usr/lib/qt6/moc`), and use `pkg-config` compiler/linker flags when present.
+  - Documented supported Linux distro, Plasma 6, Qt 6, and KF6 compatibility matrix (`Plasma 6.3+`, `Qt 6.8+`, `KF6 6.14+`) in `README.md`.
+
 ## [1.3.1] - 2026-12-08
 
 ### Fixed

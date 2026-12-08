@@ -12,14 +12,46 @@ OUTPUT_FILE="${SCRIPT_DIR}/${APPLET_ID}.plasmoid"
 
 echo "==> Packaging ${APPLET_ID} into ${OUTPUT_FILE}..."
 
+find_qt6_moc() {
+    for bin in \
+        /usr/lib/qt6/moc \
+        /usr/lib64/qt6/moc \
+        /usr/libexec/qt6/moc \
+        /usr/lib/qt6/libexec/moc \
+        /usr/lib/x86_64-linux-gnu/qt6/libexec/moc \
+        /usr/lib/aarch64-linux-gnu/qt6/libexec/moc \
+        moc-qt6 \
+        moc; do
+        if [ -x "$bin" ] || command -v "$bin" >/dev/null 2>&1; then
+            echo "$bin"
+            return 0
+        fi
+    done
+    return 1
+}
+
 # Build C++ QML helper plugin if source is present
 if [ -f "${SCRIPT_DIR}/plugin/plugin.cpp" ]; then
     echo "==> Building C++ QML plugin..."
     mkdir -p "${SCRIPT_DIR}/contents/ui/plugin"
-    /usr/lib/qt6/moc "${SCRIPT_DIR}/plugin/plugin.cpp" -o "${SCRIPT_DIR}/plugin/plugin.moc" 2>/dev/null || moc "${SCRIPT_DIR}/plugin/plugin.cpp" -o "${SCRIPT_DIR}/plugin/plugin.moc"
-    g++ -shared -fPIC -I/usr/include/qt6 -I/usr/include/qt6/QtCore -I/usr/include/qt6/QtGui -I/usr/include/qt6/QtQml -I/usr/include/qt6/QtQuick -I/usr/include/KF6/KWindowSystem -I/usr/include/KF6 \
-        -lQt6Core -lQt6Gui -lQt6Qml -lQt6Quick -lKF6WindowSystem \
-        "${SCRIPT_DIR}/plugin/plugin.cpp" -o "${SCRIPT_DIR}/contents/ui/plugin/libgnomequicksettingsplugin.so"
+    MOC_BIN="$(find_qt6_moc)" || { echo "❌ Could not find Qt6 moc binary"; exit 1; }
+    "$MOC_BIN" "${SCRIPT_DIR}/plugin/plugin.cpp" -o "${SCRIPT_DIR}/plugin/plugin.moc"
+
+    if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists Qt6Core Qt6Gui Qt6Qml Qt6Quick KF6WindowSystem 2>/dev/null; then
+        QT_FLAGS="$(pkg-config --cflags --libs Qt6Core Qt6Gui Qt6Qml Qt6Quick KF6WindowSystem)"
+        # shellcheck disable=SC2086
+        g++ -shared -fPIC -std=c++17 \
+            "${SCRIPT_DIR}/plugin/plugin.cpp" \
+            -o "${SCRIPT_DIR}/contents/ui/plugin/libgnomequicksettingsplugin.so" \
+            $QT_FLAGS
+    else
+        g++ -shared -fPIC -std=c++17 \
+            -I/usr/include/qt6 -I/usr/include/qt6/QtCore -I/usr/include/qt6/QtGui -I/usr/include/qt6/QtQml -I/usr/include/qt6/QtQuick \
+            -I/usr/include/KF6/KWindowSystem -I/usr/include/KF6 \
+            "${SCRIPT_DIR}/plugin/plugin.cpp" \
+            -o "${SCRIPT_DIR}/contents/ui/plugin/libgnomequicksettingsplugin.so" \
+            -lQt6Core -lQt6Gui -lQt6Qml -lQt6Quick -lKF6WindowSystem
+    fi
     echo "module GnomeQuickSettingsPlugin" > "${SCRIPT_DIR}/contents/ui/plugin/qmldir"
     echo "plugin gnomequicksettingsplugin" >> "${SCRIPT_DIR}/contents/ui/plugin/qmldir"
 fi

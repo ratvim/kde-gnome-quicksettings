@@ -4,6 +4,15 @@ set -euo pipefail
 
 CMD="${1:-status}"
 
+get_qdbus() {
+    for bin in qdbus6 qdbus-qt6 /usr/lib/qt6/bin/qdbus /usr/lib64/qt6/bin/qdbus qdbus; do
+        if command -v "$bin" >/dev/null 2>&1 || [ -x "$bin" ]; then
+            echo "$bin"
+            return 0
+        fi
+    done
+}
+
 get_mic_status() {
     local muted="false"
     if command -v wpctl >/dev/null 2>&1; then
@@ -663,12 +672,8 @@ get_kdeconnect_status() {
     local paired="false"
     local dev_type="phone"
     local battery=-1
-    local qcmd=""
-    if command -v qdbus6 >/dev/null 2>&1; then
-        qcmd="qdbus6"
-    elif command -v qdbus >/dev/null 2>&1; then
-        qcmd="qdbus"
-    fi
+    local qcmd
+    qcmd=$(get_qdbus || true)
 
     local qdbus_ok="false"
     if [[ -n "$qcmd" ]]; then
@@ -731,12 +736,8 @@ EOF
 }
 
 get_kdeconnect_devices() {
-    local qcmd=""
-    if command -v qdbus6 >/dev/null 2>&1; then
-        qcmd="qdbus6"
-    elif command -v qdbus >/dev/null 2>&1; then
-        qcmd="qdbus"
-    fi
+    local qcmd
+    qcmd=$(get_qdbus || true)
 
     local dev_ids=()
     if [[ -n "$qcmd" ]]; then
@@ -1212,17 +1213,15 @@ share_kdeconnect() {
     fi
 
     local sent_count=0
+    local qcmd
+    qcmd=$(get_qdbus || true)
     for fp in "${file_list[@]}"; do
         if command -v kdeconnect-cli >/dev/null 2>&1; then
             if kdeconnect-cli -d "$id" --share "$fp" >/dev/null 2>&1; then
                 ((sent_count++)) || true
             fi
-        elif command -v qdbus6 >/dev/null 2>&1; then
-            if qdbus6 org.kde.kdeconnect "/modules/kdeconnect/devices/$id/share" org.kde.kdeconnect.device.share.shareUrl "file://$fp" >/dev/null 2>&1; then
-                ((sent_count++)) || true
-            fi
-        elif command -v qdbus >/dev/null 2>&1; then
-            if qdbus org.kde.kdeconnect "/modules/kdeconnect/devices/$id/share" org.kde.kdeconnect.device.share.shareUrl "file://$fp" >/dev/null 2>&1; then
+        elif [[ -n "$qcmd" ]]; then
+            if $qcmd org.kde.kdeconnect "/modules/kdeconnect/devices/$id/share" org.kde.kdeconnect.device.share.shareUrl "file://$fp" >/dev/null 2>&1; then
                 ((sent_count++)) || true
             fi
         fi
@@ -1252,10 +1251,8 @@ sms_kdeconnect() {
 
 browse_kdeconnect() {
     local id="${2:-}"
-    local qcmd="qdbus"
-    if command -v qdbus6 >/dev/null 2>&1; then
-        qcmd="qdbus6"
-    fi
+    local qcmd
+    qcmd=$(get_qdbus || true)
     if [[ -n "$id" ]]; then
         if [[ -n "$qcmd" ]]; then
             $qcmd org.kde.kdeconnect "/modules/kdeconnect/devices/$id/sftp" org.kde.kdeconnect.device.sftp.mountAndBrowse >/dev/null 2>&1 || true
@@ -1303,17 +1300,13 @@ get_user_info() {
     local user_name="${USER:-$(whoami)}"
     local icon_file=""
 
-    if command -v qdbus6 >/dev/null 2>&1; then
-        real_name=$(qdbus6 --system org.freedesktop.Accounts "/org/freedesktop/Accounts/User${uid_val}" org.freedesktop.Accounts.User.RealName 2>/dev/null || true)
-        icon_file=$(qdbus6 --system org.freedesktop.Accounts "/org/freedesktop/Accounts/User${uid_val}" org.freedesktop.Accounts.User.IconFile 2>/dev/null || true)
+    local qcmd
+    qcmd=$(get_qdbus || true)
+    if [[ -n "$qcmd" ]]; then
+        real_name=$($qcmd --system org.freedesktop.Accounts "/org/freedesktop/Accounts/User${uid_val}" org.freedesktop.Accounts.User.RealName 2>/dev/null || true)
+        icon_file=$($qcmd --system org.freedesktop.Accounts "/org/freedesktop/Accounts/User${uid_val}" org.freedesktop.Accounts.User.IconFile 2>/dev/null || true)
         local u
-        u=$(qdbus6 --system org.freedesktop.Accounts "/org/freedesktop/Accounts/User${uid_val}" org.freedesktop.Accounts.User.UserName 2>/dev/null || true)
-        [[ -n "$u" ]] && user_name="$u"
-    elif command -v qdbus >/dev/null 2>&1; then
-        real_name=$(qdbus --system org.freedesktop.Accounts "/org/freedesktop/Accounts/User${uid_val}" org.freedesktop.Accounts.User.RealName 2>/dev/null || true)
-        icon_file=$(qdbus --system org.freedesktop.Accounts "/org/freedesktop/Accounts/User${uid_val}" org.freedesktop.Accounts.User.IconFile 2>/dev/null || true)
-        local u
-        u=$(qdbus --system org.freedesktop.Accounts "/org/freedesktop/Accounts/User${uid_val}" org.freedesktop.Accounts.User.UserName 2>/dev/null || true)
+        u=$($qcmd --system org.freedesktop.Accounts "/org/freedesktop/Accounts/User${uid_val}" org.freedesktop.Accounts.User.UserName 2>/dev/null || true)
         [[ -n "$u" ]] && user_name="$u"
     fi
 
@@ -1336,10 +1329,8 @@ get_user_info() {
 
     local role="Standard"
     local acct_type=""
-    if command -v qdbus6 >/dev/null 2>&1; then
-        acct_type=$(qdbus6 --system org.freedesktop.Accounts "/org/freedesktop/Accounts/User${uid_val}" org.freedesktop.Accounts.User.AccountType 2>/dev/null || true)
-    elif command -v qdbus >/dev/null 2>&1; then
-        acct_type=$(qdbus --system org.freedesktop.Accounts "/org/freedesktop/Accounts/User${uid_val}" org.freedesktop.Accounts.User.AccountType 2>/dev/null || true)
+    if [[ -n "$qcmd" ]]; then
+        acct_type=$($qcmd --system org.freedesktop.Accounts "/org/freedesktop/Accounts/User${uid_val}" org.freedesktop.Accounts.User.AccountType 2>/dev/null || true)
     fi
 
     if [[ "$acct_type" == "1" ]]; then
@@ -1381,8 +1372,10 @@ get_dnd_status() {
 }
 
 toggle_dnd() {
-    if command -v qdbus6 >/dev/null 2>&1; then
-        qdbus6 org.kde.kglobalaccel /component/plasmashell org.kde.kglobalaccel.Component.invokeShortcut "toggle do not disturb" >/dev/null 2>&1 || true
+    local qcmd
+    qcmd=$(get_qdbus || true)
+    if [[ -n "$qcmd" ]]; then
+        $qcmd org.kde.kglobalaccel /component/plasmashell org.kde.kglobalaccel.Component.invokeShortcut "toggle do not disturb" >/dev/null 2>&1 || true
     fi
     get_dnd_status
 }

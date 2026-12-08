@@ -24,11 +24,12 @@ fi
 CONFIG_FILE="$CACHE_DIR/display.json"
 
 get_qdbus() {
-    if command -v qdbus6 >/dev/null 2>&1; then
-        echo "qdbus6"
-    elif command -v qdbus >/dev/null 2>&1; then
-        echo "qdbus"
-    fi
+    for bin in qdbus6 qdbus-qt6 /usr/lib/qt6/bin/qdbus /usr/lib64/qt6/bin/qdbus qdbus; do
+        if command -v "$bin" >/dev/null 2>&1 || [ -x "$bin" ]; then
+            echo "$bin"
+            return 0
+        fi
+    done
 }
 
 get_display_status() {

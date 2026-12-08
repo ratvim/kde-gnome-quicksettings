@@ -3,7 +3,7 @@
 [![KDE Plasma](https://img.shields.io/badge/KDE%20Plasma-6.0%2B-blue.svg)](https://kde.org/plasma-desktop/)
 [![Qt](https://img.shields.io/badge/Qt-6-41CD52.svg)](https://www.qt.io/)
 [![Platform](https://img.shields.io/badge/Display%20Server-Wayland%20%7C%20X11-orange.svg)]()
-[![Release](https://img.shields.io/badge/Release-v1.3.1-success.svg)]()
+[![Release](https://img.shields.io/badge/Release-v1.3.2-success.svg)]()
 [![License](https://img.shields.io/badge/License-GPL--3.0-lightgrey.svg)](LICENSE)
 [![Donate](https://img.shields.io/badge/Donate-PayPal-00457C.svg)](https://paypal.me/VimleshRaturi)
 
@@ -11,7 +11,34 @@ A modern, pixel-perfect GNOME 43+ style **Quick Settings Control Center** applet
 
 ---
 
-## 🚀 What's New in v1.3.1
+## 🧩 Distribution & Stack Compatibility
+
+- **Minimum Supported Stack**: **KDE Plasma 6.3+** · **Qt 6.8+** · **KDE Frameworks 6.14+** (tested up to **Plasma 6.8** / **Qt 6.12**).
+
+| Distribution | Plasma | Qt 6 | KF6 | Status |
+|---|---|---|---|---|
+| **Debian 13 (Trixie)** | 6.3+ | 6.8+ | 6.14+ | Supported |
+| **Kubuntu 25.04 / 26.04 LTS** | 6.3 / 6.6 | 6.8 / 6.10.2 | 6.14+ / 6.24 | Supported |
+| **Fedora 43 / 44 / 45 KDE** | 6.4–6.7.5 | 6.9–6.11.2 | 6.23–6.31 | Supported |
+| **openSUSE Leap 16 / Tumbleweed** | 6.4–6.8 | 6.8–6.12 | 6.14+ | Supported |
+| **Arch / Manjaro / KDE Neon / Bazzite** | 6.5–6.8 | 6.10–6.12 | 6.22+ | Supported |
+
+- **Zero-crash KDE Store install**: `WindowHelper` loads dynamically with a pure-QML fallback, so `.plasmoid` installs work out of the box across every Qt 6 minor version.
+- **Optional local C++ blur-mask build** (for native KWin rounded blur-behind on Qt `< 6.12` via `./install.sh`):
+  - **Fedora**: `sudo dnf install gcc-c++ qt6-qtbase-devel qt6-qtdeclarative-devel kf6-kwindowsystem-devel zip pkgconf-pkg-config`
+  - **Debian / Kubuntu**: `sudo apt install g++ qt6-base-dev qt6-declarative-dev libkf6windowsystem-dev zip pkg-config`
+  - **openSUSE**: `sudo zypper install gcc-c++ qt6-base-devel qt6-declarative-devel kf6-kwindowsystem-devel zip pkg-config`
+  - **Arch**: `sudo pacman -S gcc qt6-base qt6-declarative kwindowsystem zip pkgconf`
+
+---
+
+## 🚀 What's New in v1.3.2
+
+- 🌐 **Multi-Distro CLI & Build Tooling**: Added `qdbus-qt6` / multi-path Qt6 `qdbus` discovery across Fedora, Debian/Kubuntu, openSUSE, Arch, and NixOS (`power.sh`, `brightness.sh`, `devices.sh`, `network.sh`), plus cross-distro Qt6 `moc` and `pkg-config` detection in `package.sh` and `install.sh`.
+
+---
+
+## 🚀 Highlights from v1.3.1
 
 - 🛠️ **Cross-Distro Qt Compatibility Fix (Issue #1)**:
   - Fixed `"Type FullRepresentation unavailable"` on Fedora 44/45 (`Qt 6.11.2`) and other distributions running Qt `< 6.12`.

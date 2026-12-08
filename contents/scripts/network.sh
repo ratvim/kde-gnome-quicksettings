@@ -6,7 +6,7 @@ CMD="${1:-status}"
 
 # Execute python-based network management for atomic, reliable operations
 python3 - "$CMD" "${2:-}" "${3:-}" << 'PYEOF'
-import sys, subprocess, json, socket, time, os, glob
+import sys, subprocess, json, socket, time, os, glob, shutil
 
 cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
 arg2 = sys.argv[2] if len(sys.argv) > 2 else ""
@@ -570,12 +570,11 @@ def disconnect_wifi(target_ssid=None):
     return get_status()
 
 def open_hotspot_settings():
-    if os.path.exists("/usr/bin/kcmshell6"):
-        subprocess.Popen(["kcmshell6", "kcm_mobile_hotspot"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    elif os.path.exists("/usr/bin/systemsettings"):
-        subprocess.Popen(["systemsettings", "kcm_mobile_hotspot"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    elif os.path.exists("/usr/bin/plasma-open-settings"):
-        subprocess.Popen(["plasma-open-settings", "kcm_mobile_hotspot"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for candidate in ("kcmshell6", "systemsettings", "plasma-open-settings"):
+        exe = shutil.which(candidate)
+        if exe:
+            subprocess.Popen([exe, "kcm_mobile_hotspot"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            break
     return {"success": True}
 
 # Router
